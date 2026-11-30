@@ -38,7 +38,7 @@ public class OrderGateway {
     }
 
     private CommandeDto getCommandeFallback(UUID commandeId, Throwable t) {
-        log.warn("order-service GET /api/commandes/{} failed: {}", commandeId, t.toString());
+        log.warn("order-service GET /api/orders/{} failed: {}", commandeId, t.toString());
         throw Fallbacks.toException(SERVICE, t);
     }
 
