@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "/api/suppliers/bbbbbbbb-0000-0000-0000-000000000001/verification"
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "id": "bbbbbbbb-0000-0000-0000-000000000001",
+      "nom": "MedSupply Tunisie",
+      "statut": "ACTIF"
+    }
+  }
+}

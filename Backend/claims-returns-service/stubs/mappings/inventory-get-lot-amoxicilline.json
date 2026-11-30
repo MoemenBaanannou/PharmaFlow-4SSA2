@@ -1,0 +1,18 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "/api/inventory/lots/LOT-AMX-07"
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "transformers": ["response-template"],
+    "jsonBody": {
+      "id": "22222222-bbbb-0000-0000-000000000002",
+      "numeroLot": "LOT-AMX-07",
+      "dateExpiration": "{{now offset='2 months' format='yyyy-MM-dd'}}",
+      "quantitePhysique": 40,
+      "statut": "DISPONIBLE"
+    }
+  }
+}

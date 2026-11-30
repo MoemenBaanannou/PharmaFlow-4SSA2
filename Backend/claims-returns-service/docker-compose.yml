@@ -1,0 +1,35 @@
+# Infrastructure for claims-returns-service only (the repo has no root docker-compose yet).
+#   docker compose up -d
+# Starts PostgreSQL (claims_db), RabbitMQ and the WireMock stub of order/delivery/inventory/supplier
+# on http://localhost:8089. See README "Full profile" for how to run the service against it.
+services:
+  claims-postgres:
+    image: postgres:16
+    container_name: claims-postgres
+    environment:
+      POSTGRES_DB: claims_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - claims-pgdata:/var/lib/postgresql/data
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: pharmaflow-rabbitmq
+    ports:
+      - "5672:5672"     # AMQP
+      - "15672:15672"   # management UI (guest / guest)
+
+  wiremock:
+    image: wiremock/wiremock:3.13.1
+    container_name: claims-wiremock
+    command: ["--port", "8080", "--verbose"]
+    ports:
+      - "8089:8080"
+    volumes:
+      - ./stubs:/home/wiremock
+
+volumes:
+  claims-pgdata:

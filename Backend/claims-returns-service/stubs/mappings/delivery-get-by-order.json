@@ -1,0 +1,12 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "/api/deliveries/order/cccccccc-0000-0000-0000-000000000001"
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "transformers": ["response-template"],
+    "body": "{\n  \"id\": \"LIV-2026-0042\",\n  \"commandeIdExterne\": \"cccccccc-0000-0000-0000-000000000001\",\n  \"statut\": \"LIVREE\",\n  \"dateReception\": \"{{now offset='-1 days' format=\"yyyy-MM-dd'T'HH:mm:ss\"}}\"\n}"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "/api/orders/cccccccc-0000-0000-0000-000000000001"
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "transformers": ["response-template"],
+    "body": "{\n  \"id\": \"cccccccc-0000-0000-0000-000000000001\",\n  \"pharmacieIdExterne\": \"aaaaaaaa-0000-0000-0000-000000000001\",\n  \"fournisseurIdExterne\": \"bbbbbbbb-0000-0000-0000-000000000001\",\n  \"statut\": \"LIVREE\",\n  \"devise\": \"TND\",\n  \"montantTotal\": 99.0,\n  \"dateCreation\": \"{{now offset='-4 days' format=\"yyyy-MM-dd'T'HH:mm:ss\"}}\",\n  \"lignes\": [\n    {\"id\": \"dddddddd-0000-0000-0000-000000000001\", \"medicamentIdExterne\": \"11111111-aaaa-0000-0000-000000000001\", \"designationSnapshot\": \"Doliprane 1000mg, box of 8\", \"quantiteCommandee\": 20, \"prixUnitaireConvenu\": 4.200},\n    {\"id\": \"dddddddd-0000-0000-0000-000000000002\", \"medicamentIdExterne\": \"11111111-aaaa-0000-0000-000000000002\", \"designationSnapshot\": \"Amoxicilline 500mg, box of 12\", \"quantiteCommandee\": 10, \"prixUnitaireConvenu\": 1.500}\n  ]\n}"
+  }
+}

@@ -1,0 +1,151 @@
+### PharmaFlow - Claims & Returns: full scenario against the LOCAL profile
+### Prerequisites: WireMock stub on :8089 (see README) and the service on :8087 with -Dspring-boot.run.profiles=local
+### Run the requests top to bottom in IntelliJ (each one stores the ids the next ones need).
+
+@base = http://localhost:8087
+@pharmacie = aaaaaaaa-0000-0000-0000-000000000001
+@fournisseur = bbbbbbbb-0000-0000-0000-000000000001
+@commande = cccccccc-0000-0000-0000-000000000001
+@ligneCommandeDoliprane = dddddddd-0000-0000-0000-000000000001
+@ligneCommandeAmoxicilline = dddddddd-0000-0000-0000-000000000002
+
+### 1. Pharmacy creates a claim (BROUILLON) - Order and Delivery are called through Feign
+POST {{base}}/api/claims
+Content-Type: application/json
+X-User-Role: PHARMACIEN
+X-User-Id: pharmacien-1
+X-Pharmacie-Id: {{pharmacie}}
+
+{
+  "commandeId": "{{commande}}",
+  "motifGeneral": "5 damaged Doliprane boxes, 2 Amoxicilline boxes missing",
+  "preuveUrl": "https://photos.example/rec-1.jpg"
+}
+
+> {% client.global.set("claimId", response.body.id); %}
+
+### 2. Add a line: 5 damaged Doliprane boxes (Inventory is called for the lot)
+POST {{base}}/api/claims/{{claimId}}/lignes
+Content-Type: application/json
+X-User-Role: PHARMACIEN
+X-Pharmacie-Id: {{pharmacie}}
+
+{
+  "ligneCommandeId": "{{ligneCommandeDoliprane}}",
+  "numeroLot": "LOT-DOL-01",
+  "type": "ENDOMMAGE",
+  "quantiteReclamee": 5
+}
+
+> {% client.global.set("ligneDoliprane", response.body.lignes[0].id); %}
+
+### 3. Add a line: 2 missing Amoxicilline boxes (default outcome: REMPLACEMENT)
+POST {{base}}/api/claims/{{claimId}}/lignes
+Content-Type: application/json
+X-User-Role: PHARMACIEN
+X-Pharmacie-Id: {{pharmacie}}
+
+{
+  "ligneCommandeId": "{{ligneCommandeAmoxicilline}}",
+  "numeroLot": "LOT-AMX-07",
+  "type": "MANQUANT",
+  "quantiteReclamee": 2
+}
+
+> {% client.global.set("ligneAmoxicilline", response.body.lignes.filter(l => l.type === "MANQUANT")[0].id); %}
+
+### 4. Damaged boxes: credit note after return instead of a replacement
+PUT {{base}}/api/claims/{{claimId}}/lignes/{{ligneDoliprane}}/issue
+Content-Type: application/json
+X-User-Role: PHARMACIEN
+X-Pharmacie-Id: {{pharmacie}}
+
+{ "issue": "RETOUR_AVOIR" }
+
+### 5. Submit (deadline check, Supplier verification through Feign) -> SOUMISE
+POST {{base}}/api/claims/{{claimId}}/soumettre
+X-User-Role: PHARMACIEN
+X-Pharmacie-Id: {{pharmacie}}
+
+### 6. Supplier takes the claim over -> EN_COURS
+POST {{base}}/api/claims/{{claimId}}/prise-en-charge
+X-User-Role: FOURNISSEUR
+X-User-Id: fournisseur-1
+X-Fournisseur-Id: {{fournisseur}}
+
+### 7. Supplier decides: 3 of 5 accepted, missing boxes refused -> PARTIELLEMENT_ACCEPTEE
+POST {{base}}/api/claims/{{claimId}}/decision
+Content-Type: application/json
+X-User-Role: FOURNISSEUR
+X-User-Id: fournisseur-1
+X-Fournisseur-Id: {{fournisseur}}
+
+{
+  "commentaire": "Only 3 boxes look damaged on the photos",
+  "lignes": [
+    { "ligneId": "{{ligneDoliprane}}", "quantiteAcceptee": 3 },
+    { "ligneId": "{{ligneAmoxicilline}}", "quantiteAcceptee": 0, "motifRefus": "Delivery note shows the full quantity" }
+  ]
+}
+
+### 8. Pharmacy contests (once, within 3 days) -> EN_LITIGE
+POST {{base}}/api/claims/{{claimId}}/contester
+Content-Type: application/json
+X-User-Role: PHARMACIEN
+X-Pharmacie-Id: {{pharmacie}}
+
+{ "motif": "The photos show 5 damaged boxes and the 2 boxes were never received" }
+
+### 9. Admin arbitration (final) -> ACCEPTEE; credit pending, return authorization, replacement order via Feign
+POST {{base}}/api/claims/{{claimId}}/arbitrer
+Content-Type: application/json
+X-User-Role: ADMIN
+X-User-Id: admin-1
+
+{
+  "commentaire": "Evidence is convincing",
+  "lignes": [
+    { "ligneId": "{{ligneDoliprane}}", "quantiteAcceptee": 5 },
+    { "ligneId": "{{ligneAmoxicilline}}", "quantiteAcceptee": 2 }
+  ]
+}
+
+> {%
+    client.global.set("retourId", response.body.retour.id);
+    client.global.set("ligneRetourId", response.body.retour.lignes[0].id);
+%}
+
+### 10. Pharmacy hands the boxes to the driver -> REMIS_AU_LIVREUR (event RetourExpedie)
+POST {{base}}/api/claims/returns/{{retourId}}/remise
+X-User-Role: PHARMACIEN
+X-Pharmacie-Id: {{pharmacie}}
+
+### 11. Supplier receives only 4 of 5 boxes -> VERIFIE_NON_CONFORME, credit issued for 4
+POST {{base}}/api/claims/returns/{{retourId}}/reception
+Content-Type: application/json
+X-User-Role: FOURNISSEUR
+X-Fournisseur-Id: {{fournisseur}}
+
+{
+  "lignes": [ { "ligneRetourId": "{{ligneRetourId}}", "quantiteRecue": 4 } ]
+}
+
+### 12. The claim is CLOTUREE (credit 4 x 4.200 = 16.800, replacement order created)
+GET {{base}}/api/claims/{{claimId}}
+X-User-Role: PHARMACIEN
+X-Pharmacie-Id: {{pharmacie}}
+
+### 13. Credit notes of the pharmacy
+GET {{base}}/api/claims/credits
+X-User-Role: PHARMACIEN
+X-Pharmacie-Id: {{pharmacie}}
+
+### 14. Supplier's view of its claims, filtered and paginated
+GET {{base}}/api/claims?statut=CLOTUREE&type=ENDOMMAGE&page=0&size=10
+X-User-Role: FOURNISSEUR
+X-Fournisseur-Id: {{fournisseur}}
+
+### 15. Error example: a closed claim is read-only -> 409 ProblemDetail
+POST {{base}}/api/claims/{{claimId}}/annuler
+X-User-Role: PHARMACIEN
+X-Pharmacie-Id: {{pharmacie}}

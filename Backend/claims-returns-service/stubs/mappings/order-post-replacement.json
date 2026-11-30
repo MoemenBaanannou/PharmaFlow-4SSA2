@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "/api/orders/replacement",
+    "bodyPatterns": [ { "matchesJsonPath": "$.reclamationId" } ]
+  },
+  "response": {
+    "status": 201,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "commandeId": "eeeeeeee-0000-0000-0000-000000000001",
+      "statut": "CREEE"
+    }
+  }
+}
