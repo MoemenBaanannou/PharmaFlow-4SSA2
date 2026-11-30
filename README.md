@@ -36,7 +36,9 @@ PharmaFlow repose sur une architecture **microservices** : **8 services**, chacu
 | 5 | Campaign Service | Campagnes de sensibilisation, événements, inscriptions, évaluations | MongoDB · `campaign_db` |
 | 6 | Emergency Service | Besoins urgents en médicaments et propositions de fournisseurs | PostgreSQL · `emergency_db` |
 | 7 | Claims & Returns Service | Réclamations, décisions et retours fournisseur | PostgreSQL · `claims_db` |
-| 8 | Notification Service | Confirmations, rappels et alertes (service commun à l'équipe) | MongoDB · `notification_db` |
+| 8 | User Service | Utilisateurs et rôles | PostgreSQL · `user_db` |
+
+Le service Notification reste prévu comme service commun pour les confirmations, rappels et alertes.
 
 ### Composants d'infrastructure
 
@@ -96,9 +98,10 @@ PharmaFlow/
 │   ├── delivery-service/
 │   ├── campaign-service/
 │   ├── emergency-service/
-│   ├── claims-service/
-│   ├── notification-service/
-│   └── infrastructure/        # gateway, eureka, config-server
+│   ├── claims-returns-service/
+│   ├── user-service/
+│   ├── api-gateway/
+│   └── eureka-server/
 │
 ├── Frontend/
 │   └── pharmaflow-frontend/
@@ -108,7 +111,6 @@ PharmaFlow/
 │   ├── Diagrams/
 │   └── Technical-Report/
 │
-├── docker-compose.yml
 ├── README.md
 └── .gitignore
 ```
@@ -123,27 +125,33 @@ PharmaFlow/
 - Angular CLI
 - Docker et Docker Compose
 
-### Lancer l'environnement avec Docker Compose
-
-Le fichier `docker-compose.yml` décrit l'environnement prévu : Gateway, Eureka, Config Server, Keycloak, RabbitMQ, les huit services et leurs moteurs de bases de données.
-
-```bash
-docker compose up -d
-```
-
-Les secrets (mots de passe de bases, configuration Keycloak) sont fournis par variables d'environnement et ne sont **pas** versionnés.
-
-### Lancer un microservice en local
+### Lancer le backend en local
 
 Chaque microservice est un projet Spring Boot indépendant.
 
-1. Accéder au dossier du microservice (par exemple `Backend/supplier-service`).
-2. Vérifier que sa base de données, Eureka et le Config Server sont démarrés.
-3. Lancer l'application :
+1. Créer les bases MySQL et PostgreSQL indiquées dans le tableau. Les services MongoDB utilisent chacun le nom de base prévu dans leur URI.
+2. Démarrer les moteurs de bases et RabbitMQ. Les paramètres locaux peuvent être surchargés avec `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `SPRING_MONGODB_URI` et les variables `SPRING_RABBITMQ_*`.
+3. Dans `Backend/eureka-server`, exécuter `mvn spring-boot:run`. Le registre écoute sur le port `8761`.
+4. Dans le dossier du microservice (par exemple `Backend/supplier-service`), lancer l'application avec la même commande. Les ports locaux vont de `8081` pour Supplier à `8088` pour User. `EUREKA_SERVER_URL` permet de configurer l'adresse du registre.
 
-```bash
-mvn spring-boot:run
-```
+Supplier utilise par défaut `supplier_db`. Pour ouvrir une base locale existante nommée `pharmaflow_supplier`, renseigner son URL dans `SPRING_DATASOURCE_URL`.
+
+### Lancer l'API Gateway
+
+Dans `Backend/api-gateway`, exécuter `mvn spring-boot:run` après le démarrage d'Eureka. La Gateway écoute sur `http://localhost:8080` et transmet le chemin complet au service enregistré dans Eureka.
+
+| Route | Service Eureka |
+|---|---|
+| `/api/suppliers/**` | `supplier-service` |
+| `/api/inventory/**` | `inventory-service` |
+| `/api/orders/**` | `order-service` |
+| `/api/deliveries/**` | `delivery-service` |
+| `/api/campaigns/**` | `campaign-service` |
+| `/api/emergencies/**` | `emergency-service` |
+| `/api/claims/**` | `claims-returns-service` |
+| `/api/users/**` | `user-service` |
+
+L'origine Angular locale est `http://localhost:4200`. Utiliser `FRONTEND_ORIGIN` pour une autre origine et `EUREKA_SERVER_URL` pour une autre adresse de registre. L'état de la Gateway est disponible sur `/actuator/health`.
 
 ### Lancer le Frontend
 
