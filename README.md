@@ -136,6 +136,12 @@ Chaque microservice est un projet Spring Boot indépendant.
 
 Supplier utilise par défaut `supplier_db`. Pour ouvrir une base locale existante nommée `pharmaflow_supplier`, renseigner son URL dans `SPRING_DATASOURCE_URL`.
 
+### Événement UrgenceOuverte
+
+Après la création d'une demande, Emergency publie un message JSON sur l'échange RabbitMQ `pharmflow.events` avec la clé `emergency.urgence-ouverte`. La file durable `notification.urgence-ouverte` reçoit les messages. Le contenu comprend `eventId`, `demandeId`, `medicamentId`, `quantite` et `dateCreation`.
+
+La demande et l'événement en attente sont enregistrés dans la même transaction PostgreSQL. Emergency conserve l'événement jusqu'à la confirmation du courtier et réessaie si RabbitMQ est indisponible. Une nouvelle tentative conserve le même `eventId`, que le consommateur peut utiliser pour ignorer les doublons.
+
 ### Lancer l'API Gateway
 
 Dans `Backend/api-gateway`, exécuter `mvn spring-boot:run` après le démarrage d'Eureka. La Gateway écoute sur `http://localhost:8080` et transmet le chemin complet au service enregistré dans Eureka.
