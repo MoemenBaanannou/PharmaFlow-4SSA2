@@ -1,0 +1,330 @@
+PHASE 11 — PREPARATION EUREKA CLIENT, CONFIG CLIENT ET GATEWAY
+Supplier Service — bilan du 1 decembre 2026
+
+1. RESULTAT ET PERIMETRE
+Supplier est prepare pour rejoindre une infrastructure commune sans en creer une
+seconde. Le mode autonome reste disponible, avec MySQL obligatoire. Les clients
+Eureka et Config sont desactives par defaut. Inventory peut etre appele par URL
+ou par decouverte et LoadBalancer. Le contrat Inventory reste provisoire.
+
+Compilation : BUILD SUCCESS, Java release 17.
+Suite finale : 163 tests, 0 echec, 0 erreur, 0 ignore.
+Les 150 tests precedents sont conserves, sans modification de leurs sources.
+13 tests ont ete ajoutes : 10 configuration et 3 Feign/LoadBalancer.
+Packaging du JAR final : BUILD SUCCESS.
+
+Attention : preparation cote Supplier ne signifie pas integration collective
+validee. Aucun Eureka Server, Config Server, Gateway ou Inventory operationnel
+n'etait disponible pour une validation positive de bout en bout.
+Les simulations HTTP sont distinguees des executions reelles ci-dessous.
+
+Aucun autre microservice modifie, aucune regle metier changee, aucun nouveau
+controller/DTO. Aucun Keycloak commence. Aucun commit, merge, push ou staging.
+
+2. INSPECTION LOCALE ET DISTANTE
+Repertoire de travail : Backend/supplier-service.
+Java 17, Spring Boot 4.1.2 et BOM Spring Cloud 2025.1.2 conserves.
+Les POM/configurations Feign, JPA, Actuator, messaging et les rapports anterieurs
+ont ete examines. Les profils dev/prod restent distincts et leurs fichiers sont
+inchanges : update uniquement dans dev, validate dans prod et le tronc commun.
+
+Localement : pas d'Eureka Server, de Gateway ou de Config Server commun.
+Inspection distante par git ls-remote, git fetch --no-tags origin main et git show,
+sans integration de fichiers dans la copie de travail.
+HEAD local : 82f87410d6191f011660d4ec57931365646addd7.
+origin/main observe : 46ece09555a6234112289bd4e18ba9e8ab649287.
+La copie locale est en retard d'un commit; aucune fusion n'a ete effectuee.
+Le distant contient eureka-server et api-gateway, pas de Config Server identifie.
+Ses dix POM utilisent Java 17, Boot 4.2.0 et Cloud 2026.0.0.
+Ne pas importer ces versions automatiquement dans Supplier. Le groupe doit
+valider une trajectoire commune et tester l'interoperabilite des composants.
+Des versions de bibliotheques differentes ne prouvent ni une incompatibilite
+reseau, ni la reussite de leur integration.
+
+Le distant nomme Supplier supplier-service (port 8081), Inventory inventory-service
+(port 8082) et Eureka eureka-server (port 8761). Ce sont des declarations Git,
+pas la preuve que ces services fonctionnent sur ce poste.
+Lors de l'inspection, 8761, 8888 et 8082 n'ecoutaient pas. Le port 8080 est occupe
+par TNSLSNR.EXE (Oracle), pas par Gateway; ce processus n'a pas ete arrete.
+Le port par defaut Supplier passe donc de 8080 a 8081, configurable via SERVER_PORT,
+coherent avec le distant et sans conflit avec ce listener. Les routes ne changent pas.
+
+Dependances ajoutees, versions gerees par le BOM existant, sans version manuelle :
+- spring-cloud-starter-netflix-eureka-client : module client resolu 5.0.2.
+- spring-cloud-starter-config : module client resolu 5.0.4.
+- spring-cloud-starter-loadbalancer : module resolu 5.0.2.
+OpenFeign reste en 5.0.2. Aucun controle de compatibilite n'est desactive.
+Le tableau officiel Spring Cloud associe 2025.1.x a Boot 4.1.x/4.0.x.
+Le demarrage et les tests confirment le chargement des dependances sur ce projet;
+ils ne remplacent pas les tests avec les serveurs reels du groupe.
+
+3. FICHIERS CREES DANS CETTE PHASE (7)
+Tous les chemins Java ci-dessous partent de
+src/main/java/tn/pharmaflow/supplier_service/ (ou src/test/java pour les tests).
+
+config/EurekaSettingsValidation.java
+Valide l'adresse Eureka seulement quand le client est actif. Une adresse vide,
+un protocole autre que HTTP(S), ou une URL sans hote empeche le demarrage.
+Chaque URL d'une liste separee par des virgules est verifiee.
+Le message d'erreur n'imprime pas la valeur fournie, qui pourrait etre sensible.
+
+config/ConfigClientSettingsValidation.java
+Garde-fou du profil supplementaire config-client : exige un client actif,
+un import configserver: non optionnel et CONFIG_SERVER_URL HTTP(S) valide.
+Empeche qu'un override desactive le client ou rende l'import optionnel tout en
+laissant croire que ce profil garantit une configuration centralisee obligatoire.
+L'import ConfigData commence avant la creation des beans; ce garde-fou complete
+sa verification et ne remplace pas la gestion des erreurs reseau du Config Client.
+
+src/main/resources/application-config-client.properties
+Profil technique a combiner avec dev OU prod. Configure le chargement obligatoire
+de Config Server, son URL, fail-fast et les delais de connexion/lecture.
+Pas de bootstrap.yml legacy, pas de serveur commun ajoute.
+
+src/test/java/tn/pharmaflow/supplier_service/config/InfrastructureConfigurationTests.java
+10 tests de configuration. Les simulations utilisent des serveurs HTTP JDK
+ephemeres, pas un vrai Spring Cloud Config Server. Ces tests ne demandent pas JPA.
+
+src/test/java/tn/pharmaflow/supplier_service/client/InventoryDiscoveryTests.java
+3 tests avec vrai proxy OpenFeign et vrai LoadBalancer, liste d'instances SIMULEE
+et deux serveurs HTTP JDK simulant Inventory. Le contexte utilise MySQL et dev.
+Le bean Feign est choisi explicitement pour eviter le faux client @Primary des
+anciens tests. Les mocks restent exclusivement dans les sources de test.
+
+INTEGRATION_INFRASTRUCTURE.txt
+Guide a partager avec le groupe : modes de lancement, variables, roles de chaque
+composant, toutes les routes, ecart Gateway, CORS, securite et validations restantes.
+
+PHASE11_RAPPORT.txt
+Ce bilan pedagogique, sans duplication du code source.
+
+4. FICHIERS MODIFIES DANS CETTE PHASE (8)
+- pom.xml : les trois starters geres par le BOM, sans changement des versions.
+- src/main/resources/application.properties : commutateurs Eureka/Config,
+  adresse Eureka externe, retries LoadBalancer desactives, sante Config liee
+  a son activation, URLs internes Actuator et port Supplier configurable 8081.
+- config/InventoryProperties.java : validation du choix exclusif URL/decouverte.
+  Les quatre parametres, leurs valeurs par defaut et les timeouts restent conserves.
+- .env.example : exemples sans secret pour port, Eureka, Config et timeouts.
+- Dockerfile : EXPOSE 8081 pour aligner la metadata du conteneur sur le port par
+  defaut. EXPOSE ne publie pas un port; aucune image n'a ete construite/testee.
+- src/main/resources/static/openapi.json : adresse locale du serveur 8081.
+  Les 21 operations metier et 2 operations Actuator ne changent pas.
+- EXPLOITATION_SUPPLIER.txt : commandes/URLs mises a jour, modes Feign et renvoi
+  au nouveau guide d'infrastructure.
+- CONTRATS_INTERSERVICES.txt : etat de preparation Eureka/Config/LoadBalancer;
+  aucun contrat metier n'est declare definitif a la place du groupe.
+
+Comparaison SHA-256 avec l'etat initial de la phase : aucun ancien fichier de test
+n'a change. Entites, repositories, services metier, controllers, mappers, decoder
+Feign, transactions et modules RabbitMQ sont inchanges. Les anciens rapports
+restent des bilans historiques; ce rapport decrit les changements de la phase 11.
+Le statut Git montre aussi de nombreux fichiers non suivis issus des phases
+precedentes : ils n'ont pas tous ete crees dans cette phase.
+
+5. ANNOTATIONS ET PROPRIETES IMPORTANTES
+@Configuration(proxyBeanMethods=false) declare une configuration Spring sans
+proxy inutile entre ses methodes. @Bean expose son validateur au conteneur.
+Les methodes @Bean statiques retournent un BeanFactoryPostProcessor : il verifie
+la configuration avant la creation des clients applicatifs, sans appel reseau.
+@ConditionalOnProperty limite le validateur Eureka au client active.
+@Profile("config-client") limite l'autre validateur au profil obligatoire choisi.
+BeanDefinitionValidationException arrete un contexte mal configure; ce n'est pas
+une exception de stock ni une nouvelle reponse REST.
+
+@ConfigurationProperties associe les proprietes inventory au record existant.
+@Validated applique les contraintes. @AssertTrue refuse URL non vide + discovery
+active simultanement : Feign donne priorite a une URL, donc ce melange masquerait
+l'intention de tester la decouverte. Aucun faux resultat positif n'est ajoute.
+@EnableDiscoveryClient n'est pas requis : le starter et l'auto-configuration
+suffisent. @EnableFeignClients existant est conserve; pas de changement de la
+classe principale dans cette phase.
+
+spring.application.name=supplier-service : nom logique partage avec Eureka/Config.
+server.port=${SERVER_PORT:8081} : port externe possible, valeur locale par defaut.
+EUREKA_ENABLED=false : desactive client, decouverte et auto-enregistrement.
+EUREKA_ENABLED=true : active les trois de facon coherente; configure aussi
+EUREKA_SERVER_URL. Ne pas changer un seul flag Spring en oubliant les autres.
+eureka.client.service-url.defaultZone : adresse fournie par environnement, aucune
+IP imposee. Conserver la casse de defaultZone, une cle de map Eureka.
+register-with-eureka et fetch-registry : annonce Supplier et recupere l'annuaire
+quand le client est actif. Une inscription exige un serveur reel joignable.
+Les chemins health/info indiques au registre restent internes.
+
+spring.cloud.config.enabled=false : mode autonome par defaut.
+management.health.config.enabled suit ce flag. Le controle en execution a revele
+que le starter peut creer la sonde Config meme quand le client est desactive;
+la propriete explicite supprime cette incoherence. Le controle a ete rejoue avec
+succes apres correction, ainsi que compilation et suite complete.
+
+Profil config-client : spring.cloud.config.enabled=true.
+spring.config.import=configserver:${CONFIG_SERVER_URL} : importe la configuration
+centralisee pendant le bootstrap. Absence de optional: = dependance obligatoire.
+spring.cloud.config.uri reprend la meme URL, sans repli sur une adresse implicite.
+spring.cloud.config.fail-fast=true : une erreur de chargement ne devient pas un
+demarrage pretendument configure. Connexion 1000 ms et lecture 2000 ms par defaut,
+personnalisables avec CONFIG_SERVER_CONNECT_TIMEOUT_MS et CONFIG_SERVER_READ_TIMEOUT_MS.
+Le profil doit recevoir CONFIG_SERVER_URL dans l'environnement du processus,
+avant le demarrage. Ne pas dependre d'un .env importe par un autre profil.
+Il n'active pas Eureka. prod seul reste autonome; prod,config-client est le choix
+documente quand la plateforme impose Config Server.
+
+Feign local : INVENTORY_URL configuree et INVENTORY_DISCOVERY_ENABLED=false.
+Feign distribue : URL vide, INVENTORY_DISCOVERY_ENABLED=true et Eureka actif.
+INVENTORY_SERVICE_ID=inventory-service et /api/medicaments/{id} restent provisoires,
+meme si ce nom de service figure dans le snapshot Git distant.
+Spring Cloud LoadBalancer choisit une instance; Feign realise ensuite l'appel.
+Retryer.NEVER_RETRY et decoder existants restent en place. La propriete
+spring.cloud.loadbalancer.retry.enabled=false evite une couche de retry implicite.
+Les erreurs metier/reseau conservent leurs codes; aucune instance/timeout/panne
+n'est interprete comme une verification de medicament reussie.
+
+Actuator conserve health/info seulement, sans details sensibles ni endpoint env.
+Les 2 endpoints existants ne deviennent pas des routes publiques du Gateway.
+Un health UP ne prouve pas la disponibilite d'Eureka, Inventory ou RabbitMQ :
+les dependances optionnelles et la verification metier sont des controles distincts.
+
+6. EXPLICATION PAR UN EXEMPLE
+Eureka Server est l'annuaire; le client dans Supplier est celui qui s'y annonce
+sous supplier-service avec son adresse/port et renouvelle sa presence.
+Le Gateway est la porte HTTP des consommateurs. Il relaie les requetes vers une
+instance Supplier; il ne remplace ni l'annuaire, ni la gestion du stock.
+Config Server distribue les proprietes communes; son client les charge au debut.
+
+Avec une URL Inventory fixe, Feign utilise directement cette cible : statique.
+Avec deux futurs Inventory enregistres sous le meme nom, le client Eureka fournit
+la liste; LoadBalancer en choisit un, puis Feign demande le medicament par UUID.
+Supplier garde son propre traitement transactionnel de creation d'offre, hors
+appel HTTP de verification. Les adresses reseau ne sont pas des identifiants metier.
+Si le registre est vide ou si Inventory echoue, Supplier refuse la verification.
+Changer d'instance reseau ne doit jamais fabriquer un medicament valide.
+
+7. GATEWAY : PROPOSITION ET PROBLEMES TROUVES
+Le Gateway distant vise lb://supplier-service, Path=/api/suppliers/** sans
+reecriture. Supplier attend /api/offres/** et /api/reservations/** : tel quel,
+le chemin public est incompatible et provoquerait un 404 une fois relaye.
+Le guide propose, sans modifier Gateway, de transformer par exemple
+/api/suppliers/offres/ID en /api/offres/ID avec StripPrefix=2 puis PrefixPath=/api.
+Les chemins et la politique d'exposition doivent etre approuves par son responsable.
+Les reservations sont proposees comme communications internes Order; ne pas
+exposer tous les POST /offres/** au public, car cela inclut la reservation.
+
+CORS distant : Authorization et Content-Type seulement. Il faut aussi autoriser
+If-Match et exposer ETag/Location pour les clients navigateur utilisant ces API.
+Les autres prefixes distants sont distincts, mais les APIs finales des autres
+services ne sont pas encore implementees dans le snapshot inspecte : conflit
+final non exclu. Le guide liste les 21 operations et les precautions de routage.
+
+Les ecritures actuelles exigent un Principal serveur UUID. Un Gateway qui relaie
+un Bearer token ne cree pas automatiquement ce Principal dans Supplier.
+Sans integration d'authentification, les ecritures HTTP externes restent 401.
+Ne pas introduire un en-tete UUID libre pour contourner ce controle. Les roles et
+la securite devront etre traites dans une phase autorisee; aucun Keycloak ici.
+
+8. COMMANDES ET RESULTATS REELLEMENT OBTENUS
+PowerShell, depuis Backend/supplier-service, JAVA_HOME regle sur
+C:\Users\RAYEN\.jdks\corretto-17.0.15 (Java 17).
+
+.\mvnw.cmd clean compile
+BUILD SUCCESS. Derniere execution : 62 sources principales, release 17,
+15,514 secondes. Pas de changement des versions pour obtenir ce resultat.
+
+.\mvnw.cmd test
+BUILD SUCCESS. Derniere execution : 163 tests en 1 min 25 s,
+0 echec, 0 erreur, 0 ignore. Details : target/surefire-reports (exclus de Git).
+Les tests persistants utilisent MySQL reel 8.4.13, supplier_db, port local 3307,
+profil dev; pas de H2. Expiration et livraison reseau du broker sont desactivees
+pour les fixtures via les reglages Surefire existants; leurs tests explicites
+restent executes. La suite ne prouve pas la livraison sur un vrai RabbitMQ.
+
+.\mvnw.cmd package -DskipTests
+BUILD SUCCESS (10,129 s), apres la suite complete reussie. Cette commande de
+packaging supplementaire ne remplace pas l'execution precedente des tests.
+Le JAR inclut les clients attendus, sans .env ni classes de simulation de tests.
+
+Tests nouveaux de configuration :
+- autonome sans contact Config, meme si une URL est fournie;
+- flags, port et sonde Config coherents;
+- adresse Eureka invalide refusee, adresse valide acceptee (validation seule);
+- URL Inventory et decouverte simultanees refusees;
+- propriete chargee par le vrai Config Client depuis une reponse HTTP SIMULEE;
+- Config obligatoire : 503, JSON invalide, URL vide empechent le contexte;
+- desactivation du client et remplacement par optional: refuses avec ce profil.
+
+Tests Feign/LoadBalancer nouveaux : deux instances HTTP SIMULEES recoivent chacune
+un appel; aucune instance => 503 et aucun appel; erreur distante 503 => un seul
+appel et erreur conservee. La liste d'instances est simulee, pas fournie par un
+Eureka reel. Les 9 tests HTTP Feign locaux existants passent egalement.
+
+Controles supplementaires d'execution, hors classes de test :
+Une sonde Java temporaire externe au depot lance la classe principale avec les
+classes de production/dependances runtime uniquement, MySQL reel et profil prod
+(validate). Elle refuse la presence de classes test/faux Inventory. Port HTTP
+ephemere pour ne pas prendre le port Oracle ni perturber les autres processus.
+
+A. Eureka et Config desactives : demarrage reel reussi; aucun bean EurekaClient
+ni sonde Config active. GET /api/offres, /api/reservations, /actuator/info,
+/openapi.json et /actuator/health donnent tous HTTP 200 avec JSON analysable.
+La vraie verification Inventory refuse avec 503 sans URL ni decouverte.
+
+B. Eureka active vers le port 8761 absent, Config desactive : vrai client Eureka
+instancie, registre vide et echecs reseau attendus. Supplier demarre; memes GET
+HTTP 200, y compris health. Feign sans instance refuse correctement avec 503.
+Ce controle prouve le comportement en absence de serveur, PAS l'inscription.
+Des erreurs de retrait a l'arret sont aussi attendues puisque Eureka est absent.
+Les deux contextes ont ete refermes proprement; aucun serveur Supplier de test
+n'est laisse actif par ces sondes.
+
+C. JAR final lance avec Java 17, --spring.profiles.active=prod,config-client,
+CONFIG_SERVER_URL vers le port 8888 absent, connect/read timeout 500 ms pour ce
+controle : code de sortie 1, ConfigClientFailFastException detectee,
+aucun Started SupplierServiceApplication. Echec attendu, pas un test masque.
+La sonde Config active sans client a ete corrigee avant ces dernieres validations.
+
+Les sondes/logs d'execution sont temporaires hors depot. Aucun serveur positif
+Eureka/Config/Gateway n'est remplace par une simulation presentee comme reelle.
+
+9. GIT, SECRETS ET DONNEES DE TEST
+git diff --check : aucune erreur. Comparaison de contenu au debut/fin de phase :
+uniquement les 8 fichiers modifies listes et les 7 nouveaux fichiers de cette phase.
+Les autres microservices ne presentent aucun changement de travail.
+La configuration Git n'a pas ete modifiee; fetch actualise seulement les references
+distantes, sans merge ni changement de HEAD local.
+
+git check-ignore -v .env .env.local target/phase11-probe.txt confirme l'exclusion
+des fichiers locaux par les regles racine et Supplier existantes. Aucun besoin
+de modifier .gitignore. .env n'est pas suivi; .env.example reste versionnable.
+Controle des fichiers candidats Git : aucun .env prive ni target candidat;
+aucune occurrence des mots de passe locaux connus. Valeurs jamais reproduites.
+Controle de l'archive JAR : aucun .env ni configuration de simulation de tests.
+
+Les tables etaient vides au debut de cette phase. Les suites existantes ont laisse
+187 evenements outbox de leurs propres offres de test deja supprimees. Nettoyage
+cible apres capture des UUID, uniquement pour ces UUID et en reverifiant que
+l'offre n'existe plus; aucun effacement global ni suppression d'historique metier.
+Etat final controle : offre_produit=0, reservation_offre=0, supplier_outbox=0,
+supplier_inbox=0. Aucun schema modifie pour cette phase.
+
+10. RESTE A VALIDER AVEC LE GROUPE
+- Choix commun Boot/Cloud, sans migration locale automatique.
+- Disponibilite/adresse Eureka, inscription effective, renouvellement, retrait,
+  reseau entre machines/conteneurs, caches et changement d'instance.
+- Nom, route et schema final Inventory; essai avec son vrai backend.
+- Config Server a fournir par l'equipe : URL, profils, label, priorite des sources,
+  authentification et gestion des secrets; essai positif encore non realise.
+- Prefixe/rewrite Gateway, exposition interne/externe, CORS, ETag et If-Match,
+  resolution du port 8080 occupe sur ce poste et essais de bout en bout.
+- Authentification/roles/Principal de Supplier dans une phase autorisee.
+- RabbitMQ reel reste a valider selon la phase 10; rien n'est declare livre ici.
+
+REFERENCES OFFICIELLES CONSULTEES
+Compatibilite release trains : https://spring.io/projects/spring-cloud/
+Eureka auto-configuration :
+https://docs.spring.io/spring-cloud-netflix/reference/5.0/spring-cloud-netflix.html
+ConfigData, fail-fast et sante Config :
+https://docs.spring.io/spring-cloud-config/reference/5.0/client.html
+Feign, URL et LoadBalancer :
+https://docs.spring.io/spring-cloud-openfeign/reference/5.0/spring-cloud-openfeign.html
+
+La phase suivante n'est pas commencee. Ce rapport et le guide constituent le
+bilan de preparation locale a presenter avant l'integration collective.

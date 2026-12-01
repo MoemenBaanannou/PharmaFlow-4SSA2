@@ -1,0 +1,256 @@
+INTEGRATION INFRASTRUCTURE — SUPPLIER SERVICE — MIS A JOUR PHASE 12
+Date : 1 decembre 2026
+STATUT : preparation cote Supplier, contrats collectifs a valider.
+Aucun serveur Eureka/Config ni Gateway n'est cree/modifie dans cette phase.
+Resource Server JWT ajoute cote Supplier; aucun serveur Keycloak cree.
+Java 17 / Boot 4.1.2 / Cloud 2025.1.2 conserves.
+Configuration JWT obligatoire dans tous ces modes, y compris dev/autonome :
+KEYCLOAK_ISSUER_URI, KEYCLOAK_JWK_SET_URI, SUPPLIER_JWT_AUDIENCE.
+Autonome signifie sans Eureka/Config/Gateway, pas sans securite ni MySQL.
+Voir INTEGRATION_KEYCLOAK.txt pour identites, droits et verification.
+
+1. CE QUI EST PRESENT ET CE QUI NE L'EST PAS
+Copie locale : supplier-service, inventory-service, pharmacy-service, order-service,
+delivery-service et ai-prediction-service. Pas d'infrastructure commune locale.
+Revision distante consultee sans fusion :
+46ece09555a6234112289bd4e18ba9e8ab649287.
+Elle contient eureka-server et api-gateway, mais pas de Config Server identifie.
+Ses POM utilisent Boot 4.2.0 / Cloud 2026.0.0, Java 17.
+Cette divergence demande un accord de groupe, pas une migration automatique.
+Le couple local Boot 4.1.2 / Cloud 2025.1.2 est supporte; ne pas melanger les BOM.
+Des versions internes differentes n'interdisent pas HTTP, mais l'enregistrement,
+la configuration et les contrats doivent etre testes ensemble.
+
+Aucun Eureka a l'ecoute sur 8761 ni Config Server sur 8888 lors de l'inspection.
+Le port 8080 du poste est occupe par TNSLSNR.EXE, un listener Oracle, pas Gateway.
+Ne pas l'arreter automatiquement. Planifier le port Gateway avec l'equipe.
+Supplier utilise maintenant SERVER_PORT, valeur locale par defaut 8081 :
+cela correspond aussi a la configuration Supplier lue dans Git distant.
+Dockerfile et OpenAPI sont alignes sur ce port; aucune image n'est testee ici.
+
+2. LES ROLES, AVEC DES MOTS SIMPLES
+Eureka Server est l'annuaire des instances disponibles. Eureka Client est la
+bibliotheque dans Supplier qui annonce son nom/adresse/port, renouvelle sa presence
+et recupere le registre. L'annuaire ne traite pas les reservations.
+Le starter suffit a l'auto-configuration du client : @EnableDiscoveryClient n'est
+pas necessaire avec les versions utilisees. @EnableFeignClients reste conserve.
+
+OpenFeign cree le client HTTP a partir de l'interface existante.
+Avec une URL, il appelle directement cette adresse : routage statique.
+Avec un nom de service et aucune URL, LoadBalancer choisit une instance parmi
+celles fournies par DiscoveryClient, puis Feign fait son appel HTTP reel.
+Eureka n'est pas necessairement consulte par une nouvelle requete a chaque appel :
+le registre et les listes peuvent etre mis en cache.
+LoadBalancer repartit les appels; il ne confirme pas fictivement un medicament.
+
+Gateway est une porte HTTP qui choisit une route puis relaie la requete.
+Il peut viser lb://supplier-service pour que LoadBalancer choisisse une instance
+de Supplier dans le registre. Eureka fournit les adresses; Gateway relaie le trafic.
+Gateway ne remplace ni les transactions de stock, ni l'authentification de Supplier.
+
+Config Server fournit les proprietes partagees. Config Client les importe au
+demarrage. Il ne sert pas a router les requetes ou a stocker les donnees metier.
+L'URL Config Server est connue avant le demarrage : pas de decouverte du Config
+Server via Eureka dans cette preparation (on evite une dependance de bootstrap).
+
+3. TROIS MODES DE DEMARRAGE
+A. AUTONOME, dev ou prod sans profil config-client
+EUREKA_ENABLED=false (defaut).
+Config Client est desactive. Aucun Config Server n'est requis.
+dev continue a importer optional:file:.env[.properties]; prod n'importe pas .env.
+MySQL reste obligatoire. prod valide le schema existant, dev autorise update.
+Inventory local : INVENTORY_DISCOVERY_ENABLED=false, INVENTORY_URL renseignee
+seulement quand son API existe et est validee. Sans URL, verification refusee 503.
+Le broker RabbitMQ reste desactive par defaut selon la phase 10.
+
+Depuis Backend/supplier-service, selectionner JAVA_HOME Java 17 puis :
+.\mvnw.cmd clean compile
+.\mvnw.cmd test
+.\mvnw.cmd spring-boot:run '-Dspring-boot.run.profiles=dev'
+Lectures locales : http://localhost:8081/api/offres et /api/reservations.
+OpenAPI : http://localhost:8081/openapi.json.
+Supervision interne : http://localhost:8081/actuator/health et /actuator/info.
+
+B. EUREKA SANS CONFIG SERVER
+Definir dans l'environnement (remplacer l'adresse par celle validee) :
+EUREKA_ENABLED=true
+EUREKA_SERVER_URL=URL_HTTP_OU_HTTPS_CONFIRMEE_AVEC_CHEMIN_EUREKA
+Puis lancer dev ou prod, sans profil config-client.
+Le flag configure eureka.client.enabled, spring.cloud.discovery.enabled et
+spring.cloud.service-registry.auto-registration.enabled ensemble.
+Le client s'enregistre sous supplier-service et recupere le registre.
+L'adresse Eureka est obligatoire/validee quand le client est active; pas de valeur
+localhost/IP imposee dans la configuration de production.
+defaultZone conserve sa casse exacte : c'est une cle de map Eureka.
+
+Mode Inventory distribue :
+INVENTORY_URL= (vide)
+INVENTORY_DISCOVERY_ENABLED=true
+INVENTORY_SERVICE_ID=inventory-service (nom PROVISOIRE lu dans le depot, a confirmer)
+La route /api/medicaments/{id} et le DTO restent eux aussi provisoires.
+Configurer seulement EUREKA_ENABLED=true n'active pas ce mode Inventory :
+on peut enregistrer Supplier tout en conservant une URL Inventory locale.
+URL et mode Inventory distribue simultanes sont refuses pour eviter un mode ambigu.
+Ne pas changer seulement eureka.client.enabled en oubliant les autres flags :
+le commutateur documente EUREKA_ENABLED assure leur coherence.
+
+Eureka absent alors que le client est active n'est pas un enregistrement reussi :
+le client signale des echecs et retente selon sa bibliotheque. Son demarrage local
+peut rester possible; le registre ne sera pas peuple. Valider le service dans
+l'annuaire et tester la decouverte avant d'annoncer l'integration.
+Les adresses/ports annonces doivent etre joignables par Inventory/Gateway :
+au besoin, utiliser les proprietes Eureka standard d'hostname/instance-id dans
+l'environnement, apres accord de la plateforme. Ne pas annoncer localhost entre
+conteneurs ou machines distinctes.
+
+C. CONFIG SERVER OBLIGATOIRE, profil supplementaire config-client
+Configurer CONFIG_SERVER_URL dans l'ENVIRONNEMENT du processus, avant le demarrage.
+Ne pas compter sur un .env importe tardivement par un autre profil pour cette
+adresse de bootstrap. Aucune vraie adresse ni identifiant de serveur n'est fourni.
+.\mvnw.cmd spring-boot:run '-Dspring-boot.run.profiles=dev,config-client'
+ou avec variables DB_* externes :
+java -jar target/supplier-service-0.0.1-SNAPSHOT.jar --spring.profiles.active=prod,config-client
+
+Le profil ajoute spring.config.import=configserver:... SANS optional:.
+Il active le client et fail-fast. Un serveur requis injoignable/invalide empeche
+le demarrage; aucune reussite locale de remplacement n'est inventee.
+Un garde-fou refuse ce profil si le client est desactive ou son import remplace
+par un import Config Server optionnel. Une URL HTTP(S) valide est requise.
+CONFIG_SERVER_CONNECT_TIMEOUT_MS=1000 et CONFIG_SERVER_READ_TIMEOUT_MS=2000.
+Le profil n'active pas Eureka par magie : choisir EUREKA_ENABLED independamment.
+
+prod seul est le mode autonome conserve. Une production exigeant la configuration
+centralisee doit utiliser prod,config-client : ne pas presenter prod seul comme
+une integration Config reussie.
+spring.config.import charge les sources indiquees pendant le bootstrap.
+L'import .env dev reste optionnel; l'import Config actif ne l'est pas.
+Le client peut demander d'abord default puis les profils actifs : plusieurs
+requetes normales ne sont pas necessairement des retries d'erreur.
+Aucun bootstrap.yml, starter bootstrap legacy ni Config Server local n'est ajoute.
+
+Cote Config Server a fournir par le groupe :
+application.name attendu supplier-service; profils dev/prod; label Git a convenir;
+fichiers possibles supplier-service.properties et supplier-service-prod.properties.
+Les profils techniques peuvent apparaitre dans la requete (prod,config-client).
+Valider avec le responsable les noms de fichiers/profils et leur precedence.
+Conserver ddl-auto=validate en prod; update uniquement pour dev.
+Ne pas stocker DB_PASSWORD/RABBITMQ_PASSWORD, tokens ou cles dans le depot de
+configuration Git. Utiliser environnement/gestionnaire de secrets.
+Pour l'authentification du Config Server, utiliser des reglages/secrets externes
+valides avec l'equipe; ne pas inscrire de credentials dans les URLs ou exemples.
+La sonde de sante Config suit spring.cloud.config.enabled : pas de sonde Config
+active en autonome; le mode obligatoire conserve ses exigences au demarrage.
+
+4. EXEMPLE SUPPLIER -> PHARMACY INVENTORY
+Deux instances du futur Inventory portent le meme nom de service dans Eureka.
+Supplier ne connait pas leurs IP dans son code; il connait le nom valide par
+l'equipe. Eureka Client donne la liste, LoadBalancer choisit une instance, Feign
+appelle GET /api/medicaments/{uuid}. Si l'UUID attendu est confirme, la creation
+d'offre peut continuer dans sa transaction locale, hors appel HTTP.
+Aucune instance, timeout, service en panne ou reponse invalide : refus selon les
+traitements existants. Jamais de DTO de medicament fabrique pour contourner la panne.
+Les timeouts 1000/2000 ms, Retryer.NEVER_RETRY et ErrorDecoder sont conserves;
+les retries LoadBalancer sont explicitement desactives.
+Ce scenario explique la cible; un vrai Inventory/Eureka n'est pas encore valide.
+
+5. ROUTES BACKEND A CONVENIR AVEC GATEWAY
+Nom Eureka Supplier : supplier-service. URI dynamique : lb://supplier-service.
+Les chemins Supplier ne changent pas. Les 21 operations metier sont :
+Methodes/chemins backend                          Exposition proposee
+GET /api/offres                                   Frontend, lecture
+GET /api/offres/{id}                              Frontend, lecture + ETag
+GET /api/offres/fournisseur/{fournisseurUserId}    Frontend selon politique de lecture
+GET /api/offres/medicament/{medicamentIdExterne}   Frontend, lecture
+GET /api/offres/{id}/disponibilite                 Frontend et Order
+POST /api/offres                                  Fournisseur authentifie
+PUT /api/offres/{id}                              Fournisseur proprietaire, If-Match
+PATCH /api/offres/{id}/activation                  Fournisseur proprietaire, If-Match
+PATCH /api/offres/{id}/desactivation               Fournisseur proprietaire, If-Match
+DELETE /api/offres/{id}                           Fournisseur proprietaire, If-Match
+POST /api/offres/{id}/reservations                 Interne Order
+GET /api/reservations                             Interne/administration, pas public global
+GET /api/reservations/{id}                        Interne Order, ETag
+GET /api/reservations/commande/{commandeIdExterne} Interne Order
+GET /api/reservations/offre/{offreId}              Interne Order/administration
+POST /api/reservations                            Interne Order
+POST /api/reservations/{id}/confirmation           Interne Order
+POST /api/reservations/{id}/liberation             Interne Order
+POST /api/reservations/{id}/liberer                Interne Order, alias conserve
+PUT /api/reservations/{id}                        Interne autorise, If-Match
+DELETE /api/reservations/{id}                     Interne autorise, If-Match
+
+La classification est une PROPOSITION a valider. Si le frontend doit modifier
+directement des reservations, concevoir les roles/portees correspondants avant
+de les exposer, plutot que rendre toutes les commandes publiques.
+Les routes internes restent disponibles cote Supplier; aucune n'est supprimee.
+Order pourra appeler directement le nom decouvert sans passer par le Gateway public.
+
+6. ECART CONCRET AVEC LE GATEWAY DISTANT
+Le fichier distant declare Path=/api/suppliers/** et uri=lb://supplier-service,
+SANS filtre de reecriture. Or Supplier attend /api/offres/** et /api/reservations/**.
+Une requete /api/suppliers/offres serait relayee telle quelle et obtiendrait 404.
+Ce n'est pas corrige en renommant les controllers : il faut convenir de la
+reecriture/du contrat externe avec le responsable Gateway.
+
+Proposition qui conserve le prefixe public du depot :
+GET /api/suppliers/offres/UUID -> GET /api/offres/UUID
+Deux filtres ordonnes : StripPrefix=2, puis PrefixPath=/api.
+Exemple de PROPOSITION a appliquer uniquement par le responsable Gateway apres
+validation (ce guide ne modifie aucun de ses fichiers) :
+spring.cloud.gateway.server.webflux.routes[0].id=supplier-offres-read
+spring.cloud.gateway.server.webflux.routes[0].uri=lb://supplier-service
+spring.cloud.gateway.server.webflux.routes[0].predicates[0]=Path=/api/suppliers/offres/**
+spring.cloud.gateway.server.webflux.routes[0].predicates[1]=Method=GET
+spring.cloud.gateway.server.webflux.routes[0].filters[0]=StripPrefix=2
+spring.cloud.gateway.server.webflux.routes[0].filters[1]=PrefixPath=/api
+
+Les ecritures fournisseur demandent une route/protection supplementaire validée :
+methodes POST/PUT/PATCH/DELETE, chemins explicites offres/id/activation/desactivation,
+mêmes filtres, sans exposer par inadvertance POST offres/{id}/reservations.
+Ne pas ouvrir les routes reservations a tous les utilisateurs via une regle globale.
+Autre option a convenir : exposer directement les chemins backend /api/offres
+sans prefixe public /api/suppliers. Ne pas melanger les deux contrats en silence.
+
+Conflits inspectes :
+les prefixes distants /api/suppliers, /api/inventory, /api/orders, /api/deliveries,
+/api/campaigns, /api/emergencies, /api/claims, /api/users sont distincts.
+Aucune API metier de ces services n'a ete trouvee dans le snapshot distant :
+l'absence de conflit d'implementation finale n'est donc pas prouvee.
+Verifier l'ordre des routes, les regles /api/** et l'eventuel Discovery Locator.
+Un Discovery Locator public active sans restriction peut exposer des chemins
+non prevus; aucun n'est active/modifie par cette phase cote Supplier.
+
+7. PARAMETRES ET PRECAUTIONS A TRANSMETTRE AU RESPONSABLE GATEWAY
+- URI lb://supplier-service, nom et instances Eureka reels joignables.
+- Prefixe public et filtres de reecriture convenus, sans modifier les DTO.
+- Route ID unique; port public du Gateway (8080 occupe sur ce poste).
+- Preserver Content-Type/Accept/Authorization et If-Match; relayer ETag/Location.
+- CORS distant actuellement : allowed-headers=Authorization,Content-Type.
+  Ajouter If-Match aux headers autorises pour les mutations preconditionnelles.
+- CORS exposees : configurer ETag et Location en response exposed-headers
+  pour que le frontend puisse les lire. Origine autorisee precise, pas de
+  wildcard de credentials introduit par ce guide.
+- Conserver les reponses 201/204/400/401/403/404/409/412/502/503 et leur JSON.
+- Coordonner delais du Gateway, Feign et backends; ne pas transformer une erreur
+  d'Inventory en succes ou en faux stock disponible.
+- Ne pas exposer /actuator/**, /api/suppliers/actuator/** ou une route globale
+  permettant de contourner cette restriction. Supervision en reseau interne.
+- /openapi.json est une documentation locale; son exposition publique est un choix,
+  pas un nouvel endpoint admin automatiquement publie.
+- Gateway ne cree PAS automatiquement une identite digne de confiance dans Supplier.
+  Supplier valide maintenant lui-meme le Bearer JWT, puis ses permissions.
+  Les reservations exigent un client Order autorise et ses scopes techniques.
+  Aucun systeme d'identite par en-tete libre X-Fournisseur-Id n'est ajoute.
+- Les contrats d'identite/roles et la configuration Keycloak reelle restent a
+  confirmer; aucun serveur Keycloak commun n'est cree/modifie par Supplier.
+- Les URLs Eureka/Config et leurs consoles ne doivent pas devenir des routes
+  publiques de l'API metier.
+
+8. CE QUI DOIT ENCORE ETRE TESTE EN GROUPE
+Enregistrement reel dans Eureka, renouvellement et retrait d'instance;
+Inventory reel avec son nom/route/DTO final; failover et reseau multi-machine;
+Config Server reel avec profils/label/secrets; Gateway reel avec reecriture,
+CORS et If-Match/ETag; securite et permissions; charge et delais de cache.
+Les tests HTTP simules du projet ne remplacent pas ces validations.
+Les serveurs et leurs configurations sont la responsabilite de l'equipe :
+aucune seconde infrastructure commune n'est creee dans Backend/supplier-service.

@@ -1,0 +1,1832 @@
+Rapport pédagogique de la phase 7 de Supplier Service
+
+Résultat et limite de l'intégration
+
+L'intégration côté Supplier est réalisée : OpenFeign, configuration, décodage
+des réponses, traitement des erreurs et vérification avant création/réactivation.
+La compilation propre réussit et 91 tests passent, dont les 73 tests antérieurs.
+Aucun test n'est ignoré et aucun échec ou erreur ne subsiste.
+
+Le microservice Inventory du groupe ne possède pas encore l'endpoint nécessaire.
+Le contrat est donc PROVISOIRE. Les tests HTTP utilisent un serveur simulé,
+et non le vrai Pharmacy Inventory. Aucune communication métier réelle avec
+Inventory n'est annoncée comme validée. Le fichier
+CONTRAT_INVENTORY_PROVISOIRE.txt contient la proposition à transmettre à son
+responsable ; aucun message externe n'a été envoyé.
+
+Inspection avant développement
+
+Les dossiers locaux Backend/pharmacy-service et Backend/inventory-service
+ont été inspectés : pom.xml, classes principales, application.properties,
+liste des sources, tests et recherche de README/contrats. Tous deux sont des
+squelettes Java 17 / Spring Boot 4.1.2, sans Controller, entité ou DTO métier.
+Ils ne définissent pas de port dans la copie locale inspectée.
+
+Le dépôt distant a avancé depuis le commit local 82f8741. git fetch --no-tags
+origin main a permis de lire la révision 46ece09555a6234112289bd4e18ba9e8ab649287
+sans fusion ni remplacement du travail local. Cette révision retire
+pharmacy-service, conserve inventory-service, configure son port à 8082 et
+utilise PostgreSQL inventory_db. Elle ne contient toujours aucun endpoint
+médicament. Son nom spring.application.name est inventory-service.
+
+La révision distante passe également les projets à Boot 4.2.0 / Cloud 2026.0.0.
+Conformément à la demande de cette phase, Supplier local conserve Boot 4.1.2.
+Aucune mise à niveau distante n'a été fusionnée. Cette différence sera à
+coordonner lors d'une future intégration Git avec l'équipe.
+
+Les deux services Supplier, la façade API, les exceptions et configurations
+existantes ont été relus. Les neuf fichiers Java de test préexistants ont des
+empreintes SHA-256 inchangées. Aucun fichier d'un autre microservice n'a été
+modifié. Aucun commit, push ou changement de configuration Git n'a été fait.
+Le fetch met seulement à jour les références distantes ; la branche locale
+reste sur son commit précédent, avec le travail des phases précédentes.
+
+Versions et dépendances
+
+Le parent Maven reste org.springframework.boot:spring-boot-starter-parent:4.1.2.
+java.version reste 17. La propriété spring-cloud.version=2025.1.2 et le BOM
+org.springframework.cloud:spring-cloud-dependencies:2025.1.2 sont ajoutés.
+Le BOM a type pom et scope import dans dependencyManagement : il coordonne
+les versions, mais n'ajoute pas à lui seul les bibliothèques à l'application.
+
+La matrice officielle associe Boot 4.1.x à Cloud 2025.1.x à partir de 2025.1.2.
+Les notes de version 2025.1.2 annoncent OpenFeign 5.0.2. L'exécution sur Java 17,
+la compilation et le démarrage des tests confirment cette combinaison locale.
+Le vérificateur de compatibilité Spring Cloud n'a pas été désactivé.
+
+Sources officielles :
+https://spring.io/projects/spring-cloud/
+https://github.com/spring-cloud/spring-cloud-release/wiki/Spring-Cloud-2025.1-Release-Notes
+
+La seule nouvelle dépendance directe est spring-cloud-starter-openfeign.
+Elle fournit le support Spring Cloud, le proxy Feign, le contrat Spring MVC
+et le client HTTP. Aucun ajout direct de version feign-core n'est nécessaire.
+
+L'arbre Maven réellement résolu indique :
+- Spring Boot : 4.1.2.
+- Spring Framework spring-core/spring-web : 7.0.10.
+- Spring Cloud Starter/Commons/Context : 5.0.2.
+- Spring Cloud OpenFeign : 5.0.2.
+- OpenFeign feign-core, feign-slf4j et feign-form : 13.6.1.
+
+Aucun starter Eureka, LoadBalancer, RabbitMQ, Gateway, Config Server ou Keycloak
+n'est ajouté. Les versions déjà déclarées dans Supplier ne sont pas modifiées.
+
+Comprendre OpenFeign
+
+OpenFeign est un client HTTP déclaratif. Au lieu d'écrire manuellement
+chaque construction d'URL, requête et lecture de réponse, nous déclarons une
+interface Java. Spring Cloud interprète ses annotations et fournit un proxy
+qui effectue l'appel HTTP lorsqu'on invoque la méthode.
+
+Le projet et le professeur imposent OpenFeign. RestTemplate permettrait aussi
+des appels HTTP, mais demanderait une organisation plus explicite de ce code.
+Le choix de Feign nous permet ici de décrire le contrat et de centraliser
+timeouts et erreurs dans la configuration du client.
+
+Référence :
+https://docs.spring.io/spring-cloud-openfeign/reference/5.0/spring-cloud-openfeign.html
+
+Contrat utilisé, exclusivement provisoire
+
+GET {INVENTORY_URL}{INVENTORY_MEDICAMENTS_PATH}/{id}
+Accept: application/json
+Préfixe proposé : /api/medicaments.
+
+Présence : HTTP 200, application/json, objet contenant {"id":"UUID demandé"}.
+Absence : HTTP 404 avec {"code":"MEDICAMENT_INTROUVABLE","id":"UUID demandé"}.
+
+L'id doit correspondre à la requête dans les deux cas. Les champs additionnels
+sont ignorés, car Supplier n'a pas besoin de connaître tout le modèle Inventory.
+Un 404 de route, une page HTML ou un 404 dont le code/id ne correspondent pas
+produit 502. Il ne constitue pas une preuve d'absence métier.
+
+La vérification porte sur l'existence du médicament dans le référentiel,
+pas sur le stock physique d'une pharmacie ni sur sa disponibilité commerciale
+chez Supplier. Les quantités restent gérées indépendamment par chaque service.
+
+Activation du client et fichiers de configuration
+
+SupplierServiceApplication conserve @SpringBootApplication. L'annotation
+@EnableFeignClients(clients=InventoryClient.class) enregistre explicitement
+l'interface Inventory, sans scanner des clients non nécessaires.
+@EnableConfigurationProperties(InventoryProperties.class) enregistre et lie
+les paramètres typés de cette intégration.
+
+InventoryClient porte @FeignClient. name est le nom logique configurable,
+contextId="inventory" identifie son contexte de configuration, url sélectionne
+la cible directe et configuration désigne InventoryFeignConfig. primary=false
+ne désactive pas le client : il reste l'unique InventoryClient en production.
+Ce choix permet seulement au double @Primary des tests de prendre la priorité
+lorsque les classes de test sont présentes.
+
+@GetMapping définit GET, le préfixe configurable et la réponse JSON attendue.
+@PathVariable("id") injecte le UUID dans le chemin. Les valeurs name, url et
+préfixe proviennent des propriétés Spring ; aucune IP de serveur n'est codée
+en dur dans l'interface. Feign construit la requête HTTP et les convertisseurs
+Spring décodent le JSON en InventoryMedicamentResponseDTO.
+
+InventoryProperties est un record @ConfigurationProperties(prefix="inventory").
+@DefaultValue fournit les valeurs de repli. @Validated et @Min(1) refusent
+des délais nuls ou négatifs. Les valeurs sont exprimées en millisecondes.
+
+application.properties définit :
+- inventory.url via INVENTORY_URL, vide par défaut.
+- inventory.service-id via INVENTORY_SERVICE_ID, inventory-service par défaut.
+- inventory.medicaments-path via INVENTORY_MEDICAMENTS_PATH, /api/medicaments proposé.
+- inventory.discovery-enabled via INVENTORY_DISCOVERY_ENABLED, false par défaut.
+- inventory.connect-timeout-millis via INVENTORY_CONNECT_TIMEOUT_MS, 1000 par défaut.
+- inventory.read-timeout-millis via INVENTORY_READ_TIMEOUT_MS, 2000 par défaut.
+
+L'URL vide n'autorise pas une vérification réussie : le service de vérification
+refuse avec 503 INVENTORY_NON_CONFIGURE. ObjectProvider retarde l'obtention
+du client Feign jusqu'au moment nécessaire, après ce contrôle. L'application
+peut ainsi démarrer et servir ses lectures même si la dépendance n'est pas
+encore configurée. Aucun mode de production ne simule une réussite.
+
+application-dev.properties rappelle le port 8082 observé dans le Git distant,
+sans prétendre qu'une API fonctionne déjà. .env.example reçoit les six
+variables Inventory avec une URL laissée vide. Le vrai .env reste ignoré par
+Git et ses informations MySQL ne sont pas modifiées.
+
+Lorsque l'équipe aura validé et implémenté le contrat, exemple local à adapter :
+INVENTORY_URL=http://localhost:8082
+INVENTORY_SERVICE_ID=inventory-service
+INVENTORY_MEDICAMENTS_PATH=/api/medicaments
+INVENTORY_DISCOVERY_ENABLED=false
+INVENTORY_CONNECT_TIMEOUT_MS=1000
+INVENTORY_READ_TIMEOUT_MS=2000
+
+L'URL de base ne doit pas répéter le préfixe /api/medicaments. Il faudra
+redémarrer l'application après changement de ces propriétés.
+
+InventoryFeignConfig n'a volontairement pas @Configuration : ses méthodes
+@Bean sont chargées uniquement dans le contexte Feign Inventory. Elle ne
+doit pas modifier les paramètres de tous les futurs clients HTTP du projet.
+inventoryRequestOptions définit connexion/lecture et désactive les redirections.
+inventoryRetryer fournit Retryer.NEVER_RETRY : une seule tentative HTTP,
+sans multiplication automatique des délais. inventoryErrorDecoder fournit
+notre décodeur d'erreurs avec le JsonMapper Jackson 3 existant.
+
+Le timeout de connexion limite l'établissement de la connexion ; celui de
+lecture limite l'attente de données. Ce ne sont pas une garantie de durée
+totale de l'opération, qui peut aussi comprendre la résolution réseau.
+Le test de timeout provoque réellement un retard de lecture HTTP.
+
+Préparation à une future découverte Eureka
+
+Le nom logique est déjà configurable et Feign sait utiliser un nom sans URL.
+Le drapeau discovery-enabled est prévu pour une étape future. Pour ce mode,
+il faudra alors ajouter et configurer les dépendances LoadBalancer/Eureka,
+laisser l'URL directe vide et activer le drapeau. Ce travail n'est pas fait ici.
+Sans cette infrastructure, activer ce drapeau ne rend pas Eureka fonctionnel :
+l'initialisation du client peut être refusée avec 503 de configuration.
+Avec une URL directe renseignée, Feign utilise cette URL.
+
+DTO et traitement HTTP
+
+InventoryMedicamentResponseDTO contient seulement UUID id.
+InventoryErreurResponseDTO contient String code et UUID id.
+@JsonIgnoreProperties(ignoreUnknown=true) accepte les futurs champs Inventory
+sans désactiver la validation stricte de nos propres DTO REST Supplier.
+Ces records ne sont ni des entités ni une copie des tables Inventory.
+
+InventoryErrorDecoder implémente ErrorDecoder. decode(...) examine le statut
+distant. decoderAbsence(...) lit au maximum 8193 octets et n'accepte comme
+absence métier qu'un JSON de 8192 octets maximum, avec le code prévu et le
+UUID demandé. Le corps distant n'est jamais recopié dans notre réponse publique.
+Les messages retournés sont des messages définis côté Supplier.
+
+Traitement de chaque situation
+
+200 avec id correct : vérification réussie.
+200 avec id absent/différent, JSON invalide, ou 204 : Supplier 502,
+  INVENTORY_REPONSE_INVALIDE ; aucune offre créée.
+404 métier conforme : Supplier 404, MEDICAMENT_INTROUVABLE.
+404 générique/HTML/non conforme : Supplier 502, INVENTORY_CONTRAT_INVALIDE.
+400 distant : Supplier 502, INVENTORY_REQUETE_REJETEE.
+401 distant : Supplier 502, INVENTORY_AUTHENTIFICATION_REFUSEE.
+403 distant : Supplier 502, INVENTORY_ACCES_REFUSE.
+408/504 distants : Supplier 503, INVENTORY_TIMEOUT.
+429 distant : Supplier 503, INVENTORY_SATURE.
+500/502/503 et autres 5xx distants : Supplier 503, INVENTORY_INDISPONIBLE.
+Connexion refusée/injoignable : Supplier 503, INVENTORY_INJOIGNABLE.
+Timeout réseau : Supplier 503, INVENTORY_TIMEOUT.
+Autre statut inattendu : Supplier 502, INVENTORY_CONTRAT_INVALIDE.
+URL absente : Supplier 503, INVENTORY_NON_CONFIGURE.
+Client impossible à initialiser : Supplier 503, INVENTORY_CONFIGURATION_INVALIDE.
+
+404 décrit ici une absence métier confirmée par le contrat. 503 décrit une
+vérification impossible à cause d'une indisponibilité ou configuration manquante.
+502 indique une réponse ou un échange de contrat incorrect. Les 401/403
+Inventory ne deviennent pas un faux échec d'authentification du fournisseur :
+ils concernent les identifiants de service à service, pas son identité locale.
+Aucun jeton interservice ni relais JWT n'est inventé dans cette phase.
+
+InventoryException hérite de BusinessException et conserve code, statutHttp,
+statutDistant éventuel et cause. getStatutHttp() pilote la réponse Supplier ;
+getStatutDistant() garde le diagnostic d'origine sans passer toute la réponse
+distante au client. Le nouvel @ExceptionHandler(InventoryException.class)
+de GlobalExceptionHandler est plus spécifique que BusinessException : il
+préserve 404/502/503 et le format ApiErrorDTO existant, sans stack trace publique.
+
+InventoryVerificationService
+
+@Service rend ce composant injectable. Son constructeur reçoit un
+ObjectProvider<InventoryClient> et InventoryProperties. verifierMedicament(id)
+contrôle le UUID et la configuration, obtient le client, réalise l'appel et
+exige une réponse avec le même UUID. Il propage les erreurs HTTP déjà classées.
+Un RetryableException devient 503 ; estTimeout(...) parcourt les causes pour
+reconnaître SocketTimeoutException ou HttpTimeoutException. Une erreur de
+décodage Feign devient 502, distincte d'une absence métier.
+
+Frontière transactionnelle et modifications pertinentes
+
+creerOffre est maintenant une orchestration @Transactional(propagation=NEVER).
+Elle valide les données locales, vérifie Inventory sans transaction, puis
+exécute saveAndFlush dans un TransactionTemplate REQUIRES_NEW. La transaction
+locale commence seulement après le succès distant et se termine avant le
+retour au mapping de réponse. Une erreur Inventory n'entre jamais dans cette
+transaction d'écriture et ne crée aucune offre.
+
+Le constructeur de OffreProduitService reçoit donc InventoryVerificationService
+et PlatformTransactionManager. Il initialise une fois le TransactionTemplate
+réutilisable. Le service conserve ses signatures publiques précédentes.
+
+activerOffre lit d'abord propriétaire/version/référence dans une courte lecture,
+vérifie Inventory hors transaction puis ouvre la transaction locale. Il relit
+et vérifie à nouveau propriétaire et version avant de changer active. Une
+modification concurrente pendant l'attente réseau déclenche donc un conflit.
+
+La façade OffreProduitApiService porte également NEVER pour creer et activer.
+Cela évite qu'elle n'ouvre une transaction englobant le réseau. Ses autres
+méthodes, dont le PUT atomique, conservent leurs transactions de la phase 6.
+
+InventoryVerificationService.verifierMedicament porte aussi NEVER. Un appelant
+déjà transactionnel est refusé avant l'appel distant. NOT_SUPPORTED a été
+envisagé initialement, mais une suspension ne libère pas les éventuels verrous
+de la transaction appelante : NEVER rend cette limite explicite et vérifiable.
+La création/réactivation ne doit donc pas être composée comme une sous-opération
+d'une transaction plus large. Le test correspondant attend le refus et zéro
+appel Inventory. Ce refus est une erreur de composition interne, pas un 503
+signifiant que le serveur Inventory est tombé.
+
+Chronologie de création :
+  Controller -> façade API NEVER -> validation locale -> GET Inventory sans TX
+  -> succès -> BEGIN local -> INSERT offre -> flush -> COMMIT -> DTO -> HTTP.
+
+Chronologie de réactivation :
+  courte lecture terminée -> GET Inventory sans TX -> BEGIN local
+  -> relecture/version -> activation -> flush -> COMMIT.
+
+Le médicament n'est pas modifiable dans les DTO ou méthodes actuels : aucun
+nouveau UUID ne peut être introduit en changeant prix, devise ou stock. Ces
+opérations ne font donc pas d'appel distant supplémentaire. La réactivation
+revérifie la référence existante avant une remise en publication. Désactiver
+ou supprimer reste possible sans disponibilité Inventory, selon les règles
+locales de propriétaire, version et historique.
+
+Les règles de réservation et leurs transactions ne sont pas réécrites.
+Le stock libre, les statuts, l'idempotence et les versions existantes restent
+protégés par les services et tests précédents.
+
+Indépendance des bases et limite temporelle
+
+Supplier ne lit aucune table PostgreSQL d'Inventory. Il envoie un UUID par
+HTTP et reçoit un DTO. medicamentIdExterne reste une colonne UUID de supplier_db,
+sans association JPA vers Inventory ni clé étrangère interbase.
+
+Une réponse positive constate l'existence au moment de la requête. Elle ne
+crée pas une transaction distribuée : une suppression distante juste après
+la réponse reste possible. L'équipe doit définir le cycle de vie du référentiel
+(par exemple conservation/désactivation des références déjà utilisées). Cette
+question figure dans le contrat provisoire ; aucune mécanique RabbitMQ ou
+compensation distribuée n'est ajoutée dans cette phase.
+
+Exemple concret
+
+Un fournisseur soumet une offre de 100 unités à 12.5000 EUR pour le UUID M.
+Après validation locale, Supplier demande le médicament M à Inventory. Avec
+HTTP 200 et id=M, Supplier ouvre sa transaction MySQL et enregistre l'offre.
+Avec un 404 métier conforme, il retourne 404 sans offre. Avec un timeout ou
+une indisponibilité, il retourne 503 sans offre. Avec une réponse non conforme,
+il retourne 502 sans offre. Aucune de ces erreurs ne débite de stock.
+
+Tests et simulation explicite
+
+InventoryTestConfig est uniquement dans src/test. Son @Configuration et son
+@Profile("dev") rendent le double disponible dans les contextes de test des
+73 anciens tests, sans changer leurs annotations ou sources. Il ne s'agit
+pas d'un composant de production : le démarrage réel a été vérifié sans
+target/test-classes dans le classpath.
+
+Les deux @Bean @Primary fournissent des propriétés de test et ClientSimule.
+Les anciens UUID arbitraires sont considérés présents par ce double, uniquement
+pour les tests locaux. Des scénarios par UUID peuvent être définis puis retirés.
+ClientSimule refuse par AssertionError tout appel avec transaction active.
+La map ConcurrentHashMap permet son utilisation par les tests concurrents.
+Ce double ne prouve rien sur le contenu du référentiel Inventory réel.
+
+InventoryFeignHttpTests contient neuf tests. @SpringBootTest et
+@ActiveProfiles("dev") chargent Spring ; FeignClientBuilder construit un vrai
+proxy HTTP avec le contrat et le décodeur configurés, indépendamment du double
+@Primary. Le serveur com.sun.net.httpserver.HttpServer du JDK écoute sur un
+port local éphémère. Les réponses et délais sont simulés ; Inventory du groupe
+n'est jamais démarré. Aucun WireMock, H2 ou nouvelle dépendance de test.
+
+@BeforeEach démarre ce serveur et le client. @AfterEach ferme le serveur et
+les threads. Les scénarios vérifient :
+1. 200, UUID correspondant, champs supplémentaires ignorés, chemin et Accept.
+2. 404 métier conforme.
+3. 404 de route, HTML ou autre UUID refusé comme contrat invalide.
+4. 400, 401 et 403 distingués avec leurs codes d'origine.
+5. 500, 503, 504, 429 et 408 distingués.
+6. JSON invalide, UUID absent/différent et réponse vide.
+7. Timeout de lecture réel, sans nouvelle tentative automatique.
+8. Connexion refusée.
+9. URL absente, sans aucun appel HTTP.
+
+Les options réduites de ces tests sont 300 ms connexion et 150 ms lecture ;
+la réponse retardée de 700 ms provoque le timeout. Ce sont des paramètres de
+test, pas les valeurs de développement 1000/2000 ms. Les assertions comptent
+les requêtes pour vérifier l'absence de retries automatiques.
+
+InventoryOffreIntegrationTests contient neuf tests sur les vrais services,
+repositories et MySQL, avec le client distant simulé :
+1. Vérification avant toute création, sans transaction pendant l'appel.
+2. 404 : aucune offre persistée.
+3. 503 : aucune offre persistée.
+4. Réponse incorrecte : aucune offre persistée.
+5. Données locales invalides refusées avant le réseau.
+6. Transaction appelante refusée avant le réseau.
+7. Médicament revérifié avant réactivation ; refus si désormais absent.
+8. Version revérifiée si le stock change pendant l'appel Inventory.
+9. Erreurs 404, 502 et 503 transmises distinctement par l'API REST.
+
+@AutoConfigureMockMvc traverse les Controllers existants. Le Principal est
+une fixture serveur de test, sans authentification factice ajoutée à l'application.
+Le nettoyage retire seulement les offres du fournisseur de test et les
+scénarios associés aux UUID du test. La base est vide à nouveau en fin de suite.
+
+Problèmes rencontrés et corrections
+
+Un premier passage de compilation a lu un POM Micrometer 1.16.6 incomplet dans
+le cache Maven, ce qui masquait les dépendances transitives Feign. L'analyse
+des dépendances Maven a ensuite résolu le modèle complet. Le POM en cache a
+été relu et parsé comme XML avec succès. Aucun contournement de version ou
+désactivation de compatibilité n'a été ajouté ; la compilation propre finale
+et les tests confirment les dépendances effectivement chargées.
+
+La revue de frontière transactionnelle a remplacé la suspension envisagée par
+NEVER pour éviter de conserver des verrous d'un appelant suspendu. Le nouveau
+test a été adapté à ce contrat ; aucun des 73 anciens tests n'a été modifié.
+Aucun échec ne subsiste dans la vérification finale.
+
+Commandes exécutées et résultats réels
+
+Depuis Backend/supplier-service :
+$env:JAVA_HOME = 'C:\Users\RAYEN\.jdks\corretto-17.0.15'
+.\mvnw.cmd compile
+.\mvnw.cmd dependency:tree
+.\mvnw.cmd clean compile
+.\mvnw.cmd '-Dtest=InventoryFeignHttpTests,InventoryOffreIntegrationTests' test
+.\mvnw.cmd test
+git diff --check
+
+La compilation propre finale et la suite globale ont été relancées après le
+renforcement de la frontière transactionnelle :
+- 38 fichiers Java de production compilés, cible Java 17. BUILD SUCCESS.
+- InventoryFeignHttpTests : 9 tests réussis.
+- RestControllersTests : 25 tests réussis.
+- EntitesJpaTests : 6 tests réussis.
+- GlobalExceptionHandlerTests : 2 tests réussis.
+- RepositoriesJpaTests : 8 tests réussis.
+- InventoryOffreIntegrationTests : 9 tests réussis.
+- OffreProduitServiceTests : 10 tests réussis.
+- ReservationOffreServiceTests : 21 tests réussis.
+- SupplierServiceApplicationTests : 1 test réussi.
+TOTAL : 91 tests, 0 échec, 0 erreur, 0 ignoré. BUILD SUCCESS.
+
+MySQL réel : 8.4.13, port 3307, supplier_db.
+offre_produit et reservation_offre contiennent chacune 0 ligne après nettoyage.
+Aucune nouvelle table ou clé étrangère interservice n'a été créée.
+
+Un démarrage supplémentaire de Supplier, sans classes de test ni INVENTORY_URL,
+a réussi en profil dev sur le port temporaire 50248. GET /api/offres et
+GET /api/reservations ont chacun retourné HTTP 200 avec []. Aucun appel au
+vrai Inventory n'a été fait lors de cette vérification. Supplier a ensuite
+été arrêté ; MySQL reste disponible. Le défaut de configuration retourne
+503 lors d'une vérification, comme testé séparément. Les écritures HTTP restent
+également soumises au Principal serveur requis depuis la phase 6.
+
+Pour configurer une future instance réellement prête, renseigner les variables
+de .env.example puis lancer :
+.\mvnw.cmd spring-boot:run '-Dspring-boot.run.profiles=dev'
+Le contrat et l'URL doivent être confirmés avant d'annoncer une intégration réelle.
+
+Bilan des fichiers
+
+Onze fichiers Java sont créés : huit de production et trois de test.
+Huit fichiers existants sont modifiés : pom.xml, SupplierServiceApplication,
+OffreProduitService, OffreProduitApiService, GlobalExceptionHandler,
+application.properties, application-dev.properties et .env.example.
+Le contrat provisoire et le présent rapport sont les deux nouveaux fichiers
+documentaires. Le code intégral des dix-neuf sources/configurations concernées
+est reproduit plus bas, ainsi que le contrat provisoire complet.
+
+Points à valider avec l'équipe
+
+Responsable Inventory : nom du service propriétaire, route et préfixe définitifs,
+port/URL opérationnels, DTO 200, erreur 404 distinctive, authentification de
+service à service, délais et sens d'un médicament inactif. Le préfixe proposé
+doit être coordonné avec les futurs routages ; aucune Gateway n'est configurée ici.
+
+Équipe : cycle de vie d'une référence déjà utilisée, alignement éventuel des
+versions lors d'une future fusion Git et validation de la différence locale
+Boot 4.1.2 / distante Boot 4.2.0. Les contrats HTTP peuvent rester compatibles
+sans partager les entités ou les mêmes bibliothèques Java.
+
+Aucun RabbitMQ, Eureka, API Gateway, Keycloak ou push n'est commencé. La phase
+7 fournit une intégration Supplier prête à raccorder, pas une preuve que le
+service Inventory a implémenté la proposition.
+
+Contrat provisoire complet et code intégral
+
+CONTRAT_INVENTORY_PROVISOIRE.txt
+Proposition de contrat REST Supplier vers Pharmacy Inventory
+
+STATUT : PROVISOIRE, A VALIDER ET A IMPLEMENTER PAR LE RESPONSABLE INVENTORY.
+Ce fichier ne décrit pas un endpoint déjà disponible.
+
+Constats au 30 novembre 2026
+
+La copie locale possède pharmacy-service et inventory-service, sans Controller,
+entité ou DTO métier. La révision distante 46ece09555a6234112289bd4e18ba9e8ab649287
+retire pharmacy-service et conserve inventory-service, toujours sans API métier.
+Cette révision configure inventory-service sur le port 8082, avec Java 17,
+Spring Boot 4.2.0 et Spring Cloud 2026.0.0. Le port est une configuration lue
+dans Git, pas la preuve d'un serveur ou d'un endpoint démarré.
+
+Supplier local conserve Java 17, Spring Boot 4.1.2 et Spring Cloud 2025.1.2.
+Les services communiquent par HTTP/JSON et peuvent utiliser des versions
+internes différentes si le contrat d'échange reste compatible.
+
+Requête proposée
+
+GET {INVENTORY_URL}{INVENTORY_MEDICAMENTS_PATH}/{id}
+Accept: application/json
+
+Le préfixe proposé est /api/medicaments. Il est configurable. id est un UUID
+du référentiel Inventory, par exemple 22222222-2222-4222-8222-222222222222.
+INVENTORY_URL désigne l'URL de base du service, sans le préfixe de route.
+Exemple local à confirmer : http://localhost:8082.
+
+Réponse de présence proposée
+
+HTTP 200
+Content-Type: application/json
+{"id":"22222222-2222-4222-8222-222222222222"}
+
+L'id retourné doit être celui demandé. Des champs supplémentaires sont permis
+et seront ignorés par Supplier, qui n'en a pas besoin pour cette vérification.
+Une réponse 204, un id absent/différent ou un JSON invalide ne confirme pas
+l'existence et bloque la création côté Supplier.
+
+Réponse d'absence proposée
+
+HTTP 404
+Content-Type: application/json
+{"code":"MEDICAMENT_INTROUVABLE","id":"22222222-2222-4222-8222-222222222222"}
+
+Ce code et cet id permettent de distinguer l'absence métier d'un 404 de route.
+Un 404 HTML, générique ou portant un autre id est traité par Supplier comme
+un contrat non conforme (502), et non comme une preuve d'absence du médicament.
+
+Autres situations
+
+Inventory 400 : Supplier 502, contrat de requête rejeté.
+Inventory 401 : Supplier 502, authentification interservices refusée.
+Inventory 403 : Supplier 502, accès interservices refusé.
+Inventory 408 ou 504 : Supplier 503, délai dépassé.
+Inventory 429 : Supplier 503, saturation.
+Inventory 500, 502, 503 ou autre 5xx : Supplier 503, indisponibilité distante.
+Connexion impossible ou timeout réseau : Supplier 503.
+Réponse invalide ou autre statut non prévu : Supplier 502.
+
+Ces erreurs n'autorisent jamais une création d'offre. Les corps d'erreur
+distants ne sont pas recopiés tels quels dans l'API publique Supplier.
+
+Questions à valider avec le responsable Inventory
+
+1. inventory-service est-il le propriétaire final du référentiel médicament ?
+2. Quels sont la route, le préfixe, l'URL locale et le nom Eureka définitifs ?
+3. Les deux structures JSON proposées et le code d'absence sont-ils acceptés ?
+4. Un médicament inactif doit-il être considéré comme absent ou seulement
+   interdit à la publication ? Le contrat actuel ne vérifie que l'existence.
+5. Quelle authentification de service à service sera nécessaire ? Aucun
+   jeton ou relais JWT n'est inventé dans la phase 7.
+6. Quels délais et règles de limitation de débit sont convenus ?
+7. Quelle règle empêche la suppression d'un médicament juste après une
+   vérification réussie ? Il n'existe aucune transaction distribuée ni clé
+   étrangère entre les bases Supplier et Inventory.
+
+Aucun fichier Inventory n'a été modifié et aucun message externe n'a été envoyé.
+
+
+src/main/java/tn/pharmaflow/supplier_service/SupplierServiceApplication.java
+```java
+package tn.pharmaflow.supplier_service;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.cloud.openfeign.EnableFeignClients;
+import tn.pharmaflow.supplier_service.client.InventoryClient;
+import tn.pharmaflow.supplier_service.config.InventoryProperties;
+
+@SpringBootApplication
+@EnableFeignClients(clients = InventoryClient.class)
+@EnableConfigurationProperties(InventoryProperties.class)
+public class SupplierServiceApplication {
+
+	public static void main(String[] args) {
+		SpringApplication.run(SupplierServiceApplication.class, args);
+	}
+
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/client/InventoryClient.java
+```java
+package tn.pharmaflow.supplier_service.client;
+
+import java.util.UUID;
+
+import org.springframework.cloud.openfeign.FeignClient;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import tn.pharmaflow.supplier_service.config.InventoryFeignConfig;
+import tn.pharmaflow.supplier_service.dto.inventory.InventoryMedicamentResponseDTO;
+
+// Cette route est une proposition, aucun Controller Inventory ne l'implemente encore.
+@FeignClient(name = "${inventory.service-id:inventory-service}", contextId = "inventory",
+        url = "${inventory.url:}", configuration = InventoryFeignConfig.class, primary = false)
+public interface InventoryClient {
+    @GetMapping(value = "${inventory.medicaments-path:/api/medicaments}/{id}",
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    InventoryMedicamentResponseDTO consulterMedicament(@PathVariable("id") UUID id);
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/client/InventoryErrorDecoder.java
+```java
+package tn.pharmaflow.supplier_service.client;
+
+import java.io.IOException;
+import java.net.URI;
+import java.util.UUID;
+
+import feign.Response;
+import feign.codec.ErrorDecoder;
+import tools.jackson.databind.json.JsonMapper;
+import tn.pharmaflow.supplier_service.dto.inventory.InventoryErreurResponseDTO;
+import tn.pharmaflow.supplier_service.exception.InventoryException;
+
+public class InventoryErrorDecoder implements ErrorDecoder {
+    private final JsonMapper json;
+
+    public InventoryErrorDecoder(JsonMapper json) {
+        this.json = json;
+    }
+
+    @Override
+    public Exception decode(String methode, Response reponse) {
+        int statut = reponse.status();
+        if (statut == 404) {
+            return decoderAbsence(reponse);
+        }
+        return switch (statut) {
+            case 400 -> erreur("INVENTORY_REQUETE_REJETEE", 502, statut, "Inventory a rejete le contrat de requete (400).");
+            case 401 -> erreur("INVENTORY_AUTHENTIFICATION_REFUSEE", 502, statut, "L'authentification interservices Inventory est refusee (401).");
+            case 403 -> erreur("INVENTORY_ACCES_REFUSE", 502, statut, "Inventory refuse l'acces interservices (403).");
+            case 408, 504 -> erreur("INVENTORY_TIMEOUT", 503, statut, "Inventory n'a pas repondu dans le delai attendu.");
+            case 429 -> erreur("INVENTORY_SATURE", 503, statut, "Inventory est temporairement sature.");
+            default -> statut >= 500
+                    ? erreur("INVENTORY_INDISPONIBLE", 503, statut, "Inventory rencontre une erreur serveur.")
+                    : erreur("INVENTORY_CONTRAT_INVALIDE", 502, statut, "Reponse HTTP Inventory incompatible avec le contrat.");
+        };
+    }
+
+    private InventoryException decoderAbsence(Response reponse) {
+        if (reponse.body() != null) {
+            try (var flux = reponse.body().asInputStream()) {
+                byte[] corps = flux.readNBytes(8193);
+                if (corps.length <= 8192) {
+                    InventoryErreurResponseDTO erreur = json.readValue(corps, InventoryErreurResponseDTO.class);
+                    String chemin = URI.create(reponse.request().url()).getPath();
+                    UUID demande = UUID.fromString(chemin.substring(chemin.lastIndexOf('/') + 1));
+                    if (erreur != null && "MEDICAMENT_INTROUVABLE".equals(erreur.code()) && demande.equals(erreur.id())) {
+                        return erreur("MEDICAMENT_INTROUVABLE", 404, 404, "Le medicament demande est absent du referentiel Inventory.");
+                    }
+                }
+            } catch (IOException | RuntimeException exception) {
+                // Un 404 de route ou une page HTML ne prouve pas l'absence d'un medicament.
+            }
+        }
+        return erreur("INVENTORY_CONTRAT_INVALIDE", 502, 404,
+                "Inventory retourne 404 sans l'erreur metier attendue; verifier le contrat et la route.");
+    }
+
+    private InventoryException erreur(String code, int local, int distant, String message) {
+        return new InventoryException(code, local, distant, message);
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/config/InventoryFeignConfig.java
+```java
+package tn.pharmaflow.supplier_service.config;
+
+import java.util.concurrent.TimeUnit;
+
+import feign.Request;
+import feign.Retryer;
+import feign.codec.ErrorDecoder;
+import org.springframework.context.annotation.Bean;
+import tools.jackson.databind.json.JsonMapper;
+import tn.pharmaflow.supplier_service.client.InventoryErrorDecoder;
+
+// Configuration reservee au contexte Feign Inventory, sans @Configuration globale.
+public class InventoryFeignConfig {
+    @Bean
+    public Request.Options inventoryRequestOptions(InventoryProperties proprietes) {
+        return new Request.Options(proprietes.connectTimeoutMillis(), TimeUnit.MILLISECONDS,
+                proprietes.readTimeoutMillis(), TimeUnit.MILLISECONDS, false);
+    }
+
+    @Bean
+    public Retryer inventoryRetryer() {
+        return Retryer.NEVER_RETRY;
+    }
+
+    @Bean
+    public ErrorDecoder inventoryErrorDecoder(JsonMapper json) {
+        return new InventoryErrorDecoder(json);
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/config/InventoryProperties.java
+```java
+package tn.pharmaflow.supplier_service.config;
+
+import jakarta.validation.constraints.Min;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.validation.annotation.Validated;
+
+@ConfigurationProperties(prefix = "inventory")
+@Validated
+public record InventoryProperties(@DefaultValue("") String url,
+        @DefaultValue("false") boolean discoveryEnabled,
+        @DefaultValue("1000") @Min(1) int connectTimeoutMillis,
+        @DefaultValue("2000") @Min(1) int readTimeoutMillis) {
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/dto/inventory/InventoryErreurResponseDTO.java
+```java
+package tn.pharmaflow.supplier_service.dto.inventory;
+
+import java.util.UUID;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+public record InventoryErreurResponseDTO(String code, UUID id) {
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/dto/inventory/InventoryMedicamentResponseDTO.java
+```java
+package tn.pharmaflow.supplier_service.dto.inventory;
+
+import java.util.UUID;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
+// Contrat provisoire : seul id est requis par Supplier, les autres champs sont ignores.
+@JsonIgnoreProperties(ignoreUnknown = true)
+public record InventoryMedicamentResponseDTO(UUID id) {
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/exception/GlobalExceptionHandler.java
+```java
+package tn.pharmaflow.supplier_service.exception;
+
+import java.time.Clock;
+import java.util.stream.Collectors;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.ServletRequestBindingException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.server.ResponseStatusException;
+import tn.pharmaflow.supplier_service.dto.erreur.ApiErrorDTO;
+
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+    private static final Logger LOGGER = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    private final Clock horloge;
+
+    public GlobalExceptionHandler(Clock horloge) {
+        this.horloge = horloge;
+    }
+
+    @ExceptionHandler(ResourceNotFoundException.class)
+    public ResponseEntity<ApiErrorDTO> introuvable(ResourceNotFoundException exception, HttpServletRequest requete) {
+        return repondre(HttpStatus.NOT_FOUND, exception.getMessage(), requete);
+    }
+
+    @ExceptionHandler(BusinessException.class)
+    public ResponseEntity<ApiErrorDTO> metier(BusinessException exception, HttpServletRequest requete) {
+        HttpStatus statut = switch (exception.getCode()) {
+            case "DONNEES_INVALIDES", "EXPIRATION_INVALIDE" -> HttpStatus.BAD_REQUEST;
+            case "ACCES_INTERDIT" -> HttpStatus.FORBIDDEN;
+            default -> HttpStatus.CONFLICT;
+        };
+        return repondre(statut, exception.getMessage(), requete);
+    }
+
+    @ExceptionHandler(InventoryException.class)
+    public ResponseEntity<ApiErrorDTO> inventory(InventoryException exception, HttpServletRequest requete) {
+        return repondre(HttpStatus.valueOf(exception.getStatutHttp()), exception.getMessage(), requete);
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiErrorDTO> validation(MethodArgumentNotValidException exception, HttpServletRequest requete) {
+        String message = exception.getBindingResult().getFieldErrors().stream()
+                .map(erreur -> erreur.getField() + " : " + erreur.getDefaultMessage())
+                .sorted().collect(Collectors.joining("; "));
+        return repondre(HttpStatus.BAD_REQUEST, message, requete);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiErrorDTO> jsonInvalide(HttpServletRequest requete) {
+        return repondre(HttpStatus.BAD_REQUEST, "Corps JSON invalide ou champ non autorise.", requete);
+    }
+
+    @ExceptionHandler({ServletRequestBindingException.class, MethodArgumentTypeMismatchException.class,
+            HandlerMethodValidationException.class, ConstraintViolationException.class})
+    public ResponseEntity<ApiErrorDTO> parametresInvalides(HttpServletRequest requete) {
+        return repondre(HttpStatus.BAD_REQUEST, "Parametre, identifiant ou en-tete invalide ou manquant.", requete);
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ApiErrorDTO> http(ResponseStatusException exception, HttpServletRequest requete) {
+        HttpStatus statut = HttpStatus.valueOf(exception.getStatusCode().value());
+        return repondre(statut, exception.getReason() == null ? statut.getReasonPhrase() : exception.getReason(), requete);
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiErrorDTO> technique(Exception exception, HttpServletRequest requete) {
+        if (exception instanceof ErrorResponse erreur && erreur.getStatusCode().is4xxClientError()) {
+            HttpStatus statut = HttpStatus.valueOf(erreur.getStatusCode().value());
+            return ResponseEntity.status(statut).headers(erreur.getHeaders())
+                    .body(repondre(statut, statut.getReasonPhrase(), requete).getBody());
+        }
+        LOGGER.error("Erreur interne pour {}", requete.getRequestURI(), exception);
+        return repondre(HttpStatus.INTERNAL_SERVER_ERROR, "Une erreur technique interne est survenue.", requete);
+    }
+
+    private ResponseEntity<ApiErrorDTO> repondre(HttpStatus statut, String message, HttpServletRequest requete) {
+        return ResponseEntity.status(statut).body(new ApiErrorDTO(horloge.instant(), statut.value(),
+                statut.getReasonPhrase(), message, requete.getRequestURI()));
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/exception/InventoryException.java
+```java
+package tn.pharmaflow.supplier_service.exception;
+
+public class InventoryException extends BusinessException {
+    private final int statutHttp;
+    private final Integer statutDistant;
+
+    public InventoryException(String code, int statutHttp, Integer statutDistant, String message) {
+        this(code, statutHttp, statutDistant, message, null);
+    }
+
+    public InventoryException(String code, int statutHttp, Integer statutDistant, String message, Throwable cause) {
+        super(code, message, cause);
+        this.statutHttp = statutHttp;
+        this.statutDistant = statutDistant;
+    }
+
+    public int getStatutHttp() {
+        return statutHttp;
+    }
+
+    public Integer getStatutDistant() {
+        return statutDistant;
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/service/InventoryVerificationService.java
+```java
+package tn.pharmaflow.supplier_service.service;
+
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
+import java.util.UUID;
+
+import feign.FeignException;
+import feign.RetryableException;
+import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import tn.pharmaflow.supplier_service.client.InventoryClient;
+import tn.pharmaflow.supplier_service.config.InventoryProperties;
+import tn.pharmaflow.supplier_service.exception.InventoryException;
+
+@Service
+public class InventoryVerificationService {
+    private final ObjectProvider<InventoryClient> clients;
+    private final InventoryProperties proprietes;
+
+    public InventoryVerificationService(ObjectProvider<InventoryClient> clients, InventoryProperties proprietes) {
+        this.clients = clients;
+        this.proprietes = proprietes;
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    public void verifierMedicament(UUID id) {
+        ValidationMetier.requis(id, "medicamentIdExterne");
+        if (proprietes.url().isBlank() && !proprietes.discoveryEnabled()) {
+            throw new InventoryException("INVENTORY_NON_CONFIGURE", 503, null, "L'URL Inventory n'est pas configuree.");
+        }
+        InventoryClient client;
+        try {
+            client = clients.getObject();
+        } catch (BeansException | IllegalStateException exception) {
+            throw new InventoryException("INVENTORY_CONFIGURATION_INVALIDE", 503, null,
+                    "Le client Inventory ne peut pas etre initialise.", exception);
+        }
+        try {
+            var medicament = client.consulterMedicament(id);
+            if (medicament == null || !id.equals(medicament.id())) {
+                throw new InventoryException("INVENTORY_REPONSE_INVALIDE", 502, null,
+                        "Inventory n'a pas retourne l'identifiant du medicament demande.");
+            }
+        } catch (RetryableException exception) {
+            boolean timeout = estTimeout(exception);
+            throw new InventoryException(timeout ? "INVENTORY_TIMEOUT" : "INVENTORY_INJOIGNABLE", 503, null,
+                    timeout ? "Delai de communication Inventory depasse." : "Inventory est injoignable.", exception);
+        } catch (FeignException exception) {
+            throw new InventoryException("INVENTORY_REPONSE_INVALIDE", 502, exception.status(),
+                    "La reponse Inventory ne respecte pas le contrat attendu.", exception);
+        }
+    }
+
+    private boolean estTimeout(Throwable exception) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SocketTimeoutException || cause instanceof HttpTimeoutException) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/service/OffreProduitService.java
+```java
+package tn.pharmaflow.supplier_service.service;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+import jakarta.validation.Validator;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.exception.BusinessException;
+import tn.pharmaflow.supplier_service.exception.ConflitConcurrenceException;
+import tn.pharmaflow.supplier_service.exception.ResourceNotFoundException;
+import tn.pharmaflow.supplier_service.repository.OffreProduitRepository;
+import tn.pharmaflow.supplier_service.repository.ReservationOffreRepository;
+
+@Service
+@Transactional(readOnly = true)
+public class OffreProduitService {
+    private final OffreProduitRepository offres;
+    private final ReservationOffreRepository reservations;
+    private final Validator validator;
+    private final InventoryVerificationService inventory;
+    private final TransactionTemplate ecritures;
+
+    public OffreProduitService(OffreProduitRepository offres,
+            ReservationOffreRepository reservations, Validator validator,
+            InventoryVerificationService inventory, PlatformTransactionManager transactions) {
+        this.offres = offres;
+        this.reservations = reservations;
+        this.validator = validator;
+        this.inventory = inventory;
+        this.ecritures = new TransactionTemplate(transactions);
+        this.ecritures.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    public OffreProduit creerOffre(UUID medicamentIdExterne, UUID fournisseurUserId,
+            BigDecimal prixUnitaire, String devise, Integer quantiteDisponible) {
+        OffreProduit offre = new OffreProduit(medicamentIdExterne, fournisseurUserId,
+                prixUnitaire, devise, quantiteDisponible);
+        ValidationMetier.verifier(validator, offre);
+        inventory.verifierMedicament(medicamentIdExterne);
+        return ConcurrenceMetier.executer(() -> ecritures.execute(statut -> offres.saveAndFlush(offre)));
+    }
+
+    public OffreProduit consulterOffre(UUID id) {
+        ValidationMetier.requis(id, "id");
+        return offres.findById(id).orElseThrow(() -> new ResourceNotFoundException("Offre", id));
+    }
+
+    public List<OffreProduit> listerOffres() {
+        return offres.findAll();
+    }
+
+    public List<OffreProduit> listerOffresFournisseur(UUID fournisseurUserId) {
+        return offres.findByFournisseurUserId(ValidationMetier.requis(fournisseurUserId, "fournisseurUserId"));
+    }
+
+    public List<OffreProduit> listerOffresActives() {
+        return offres.findByActiveTrue();
+    }
+
+    public List<OffreProduit> rechercherParMedicament(UUID medicamentIdExterne) {
+        return offres.findByMedicamentIdExterne(ValidationMetier.requis(medicamentIdExterne, "medicamentIdExterne"));
+    }
+
+    public boolean estDisponible(UUID id, Integer quantiteDemandee) {
+        if (quantiteDemandee == null || quantiteDemandee <= 0) {
+            throw new BusinessException("DONNEES_INVALIDES", "La quantite demandee doit etre strictement positive.");
+        }
+        OffreProduit offre = consulterOffre(id);
+        return Boolean.TRUE.equals(offre.getActive()) && offre.getQuantiteDisponible() >= quantiteDemandee;
+    }
+
+    @Transactional
+    public OffreProduit modifierPrix(UUID id, UUID fournisseurUserId, Long version, BigDecimal prix) {
+        return modifier(id, fournisseurUserId, version, offre -> offre.setPrixUnitaire(prix));
+    }
+
+    @Transactional
+    public OffreProduit modifierDevise(UUID id, UUID fournisseurUserId, Long version, String devise) {
+        return modifier(id, fournisseurUserId, version, offre -> {
+            if (!Objects.equals(offre.getDevise(), devise) && reservations.existsByOffre_Id(id)) {
+                throw new BusinessException("DEVISE_FIGEE", "La devise est figee apres la premiere reservation.");
+            }
+            offre.setDevise(devise);
+        });
+    }
+
+    @Transactional
+    public OffreProduit modifierQuantiteDisponible(UUID id, UUID fournisseurUserId, Long version, Integer quantite) {
+        return modifier(id, fournisseurUserId, version, offre -> offre.setQuantiteDisponible(quantite));
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    public OffreProduit activerOffre(UUID id, UUID fournisseurUserId, Long version) {
+        OffreProduit photographie = offreModifiable(id, fournisseurUserId, version);
+        inventory.verifierMedicament(photographie.getMedicamentIdExterne());
+        return ConcurrenceMetier.executer(() -> ecritures.execute(statut ->
+                modifier(id, fournisseurUserId, version, offre -> offre.setActive(true))));
+    }
+
+    @Transactional
+    public OffreProduit desactiverOffre(UUID id, UUID fournisseurUserId, Long version) {
+        return modifier(id, fournisseurUserId, version, offre -> offre.setActive(false));
+    }
+
+    @Transactional
+    public void supprimerOffre(UUID id, UUID fournisseurUserId, Long version) {
+        OffreProduit offre = offreModifiable(id, fournisseurUserId, version);
+        if (reservations.existsByOffre_Id(id)) {
+            throw new BusinessException("HISTORIQUE_RESERVATIONS", "Desactiver cette offre pour conserver ses reservations.");
+        }
+        try {
+            ConcurrenceMetier.executer(() -> {
+                offres.delete(offre);
+                offres.flush();
+                return null;
+            });
+        } catch (DataIntegrityViolationException exception) {
+            throw new BusinessException("HISTORIQUE_RESERVATIONS", "Une reservation empeche la suppression.", exception);
+        }
+    }
+
+    private OffreProduit modifier(UUID id, UUID fournisseurUserId, Long version, Consumer<OffreProduit> changement) {
+        OffreProduit offre = offreModifiable(id, fournisseurUserId, version);
+        changement.accept(offre);
+        ValidationMetier.verifier(validator, offre);
+        return ConcurrenceMetier.executer(() -> offres.saveAndFlush(offre));
+    }
+
+    private OffreProduit offreModifiable(UUID id, UUID fournisseurUserId, Long version) {
+        ValidationMetier.requis(fournisseurUserId, "fournisseurUserId");
+        ValidationMetier.requis(version, "version");
+        OffreProduit offre = consulterOffre(id);
+        if (!offre.getFournisseurUserId().equals(fournisseurUserId)) {
+            throw new BusinessException("ACCES_INTERDIT", "Cette offre appartient a un autre fournisseur.");
+        }
+        if (!offre.getVersion().equals(version)) {
+            throw new ConflitConcurrenceException();
+        }
+        return offre;
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/service/api/OffreProduitApiService.java
+```java
+package tn.pharmaflow.supplier_service.service.api;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import tn.pharmaflow.supplier_service.dto.offre.DisponibiliteOffreResponseDTO;
+import tn.pharmaflow.supplier_service.dto.offre.OffreProduitRequestDTO;
+import tn.pharmaflow.supplier_service.dto.offre.OffreProduitResponseDTO;
+import tn.pharmaflow.supplier_service.dto.offre.OffreProduitUpdateDTO;
+import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.mapper.OffreProduitMapper;
+import tn.pharmaflow.supplier_service.service.OffreProduitService;
+import tn.pharmaflow.supplier_service.web.VersionHttp;
+
+@Service
+@Transactional(readOnly = true)
+public class OffreProduitApiService {
+    private final OffreProduitService metier;
+    private final OffreProduitMapper mapper;
+
+    public OffreProduitApiService(OffreProduitService metier, OffreProduitMapper mapper) {
+        this.metier = metier;
+        this.mapper = mapper;
+    }
+
+    public record ReponseOffre(OffreProduitResponseDTO contenu, String etag) {
+    }
+
+    public ReponseOffre consulter(UUID id) {
+        return reponse(metier.consulterOffre(id));
+    }
+
+    public List<OffreProduitResponseDTO> lister(boolean actives) {
+        return (actives ? metier.listerOffresActives() : metier.listerOffres())
+                .stream().map(mapper::versResponse).toList();
+    }
+
+    public List<OffreProduitResponseDTO> parFournisseur(UUID id) {
+        return metier.listerOffresFournisseur(id).stream().map(mapper::versResponse).toList();
+    }
+
+    public List<OffreProduitResponseDTO> parMedicament(UUID id) {
+        return metier.rechercherParMedicament(id).stream().map(mapper::versResponse).toList();
+    }
+
+    public DisponibiliteOffreResponseDTO disponibilite(UUID id, int quantite) {
+        OffreProduit offre = metier.consulterOffre(id);
+        return new DisponibiliteOffreResponseDTO(id, offre.getActive(), offre.getQuantiteDisponible(),
+                quantite, metier.estDisponible(id, quantite));
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    public ReponseOffre creer(OffreProduitRequestDTO requete, UUID fournisseurAuthentifie) {
+        OffreProduit donnees = mapper.versEntite(requete, fournisseurAuthentifie);
+        return reponse(metier.creerOffre(donnees.getMedicamentIdExterne(), donnees.getFournisseurUserId(),
+                donnees.getPrixUnitaire(), donnees.getDevise(), donnees.getQuantiteDisponible()));
+    }
+
+    @Transactional
+    public ReponseOffre modifier(UUID id, UUID fournisseurAuthentifie, long version, OffreProduitUpdateDTO requete) {
+        VersionHttp.verifier(metier.consulterOffre(id).getVersion(), version);
+        OffreProduit offre = metier.modifierPrix(id, fournisseurAuthentifie, version, requete.prixUnitaire());
+        offre = metier.modifierDevise(id, fournisseurAuthentifie, offre.getVersion(), requete.devise());
+        offre = metier.modifierQuantiteDisponible(id, fournisseurAuthentifie, offre.getVersion(), requete.quantiteDisponible());
+        return reponse(offre);
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    public ReponseOffre activer(UUID id, UUID fournisseurAuthentifie, long version) {
+        VersionHttp.verifier(metier.consulterOffre(id).getVersion(), version);
+        return reponse(metier.activerOffre(id, fournisseurAuthentifie, version));
+    }
+
+    @Transactional
+    public ReponseOffre desactiver(UUID id, UUID fournisseurAuthentifie, long version) {
+        VersionHttp.verifier(metier.consulterOffre(id).getVersion(), version);
+        return reponse(metier.desactiverOffre(id, fournisseurAuthentifie, version));
+    }
+
+    @Transactional
+    public void supprimer(UUID id, UUID fournisseurAuthentifie, long version) {
+        VersionHttp.verifier(metier.consulterOffre(id).getVersion(), version);
+        metier.supprimerOffre(id, fournisseurAuthentifie, version);
+    }
+
+    private ReponseOffre reponse(OffreProduit offre) {
+        return new ReponseOffre(mapper.versResponse(offre), VersionHttp.etag(offre.getVersion()));
+    }
+}
+
+```
+
+src/main/resources/application-dev.properties
+```properties
+# Activate explicitly with SPRING_PROFILES_ACTIVE=dev.
+spring.jpa.hibernate.ddl-auto=update
+
+# Use the logger instead of printing SQL directly to standard output.
+logging.level.org.hibernate.SQL=DEBUG
+spring.jpa.properties.hibernate.format_sql=true
+
+# Latest remote Inventory configuration declares port 8082, but no API exists yet.
+# Set INVENTORY_URL=http://localhost:8082 only when its contract is implemented.
+
+```
+
+src/main/resources/application.properties
+```properties
+spring.application.name=supplier-service
+
+# Optional local values; real environment variables take precedence.
+spring.config.import=optional:file:.env[.properties]
+
+# Connection values are supplied by the environment or the local .env file.
+spring.datasource.url=${DB_URL:jdbc:mysql://localhost:3306/supplier_db}
+spring.datasource.username=${DB_USERNAME:supplier_app}
+spring.datasource.password=${DB_PASSWORD:}
+
+# Schema changes are enabled only by the dev profile.
+spring.jpa.hibernate.ddl-auto=validate
+spring.jpa.open-in-view=false
+spring.jpa.show-sql=false
+spring.jpa.properties.hibernate.jdbc.time_zone=UTC
+spring.sql.init.mode=never
+
+# Do not log bound parameter values, including in development.
+logging.level.org.hibernate.orm.jdbc.bind=OFF
+
+# Reject fields not declared in request DTOs, including id and version.
+spring.jackson.deserialization.fail-on-unknown-properties=true
+spring.jackson.deserialization.accept-float-as-int=false
+
+# Provisional Inventory contract: no URL is assumed to be operational.
+inventory.url=${INVENTORY_URL:}
+inventory.service-id=${INVENTORY_SERVICE_ID:inventory-service}
+inventory.medicaments-path=${INVENTORY_MEDICAMENTS_PATH:/api/medicaments}
+inventory.discovery-enabled=${INVENTORY_DISCOVERY_ENABLED:false}
+inventory.connect-timeout-millis=${INVENTORY_CONNECT_TIMEOUT_MS:1000}
+inventory.read-timeout-millis=${INVENTORY_READ_TIMEOUT_MS:2000}
+
+```
+
+src/test/java/tn/pharmaflow/supplier_service/client/InventoryFeignHttpTests.java
+```java
+package tn.pharmaflow.supplier_service.client;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import com.sun.net.httpserver.HttpServer;
+import feign.Request;
+import feign.Retryer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.cloud.openfeign.FeignClientBuilder;
+import org.springframework.context.ApplicationContext;
+import org.springframework.test.context.ActiveProfiles;
+import tn.pharmaflow.supplier_service.config.InventoryProperties;
+import tn.pharmaflow.supplier_service.exception.InventoryException;
+import tn.pharmaflow.supplier_service.service.InventoryVerificationService;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@SpringBootTest
+@ActiveProfiles("dev")
+class InventoryFeignHttpTests {
+    @Autowired private ApplicationContext contexte;
+
+    private HttpServer serveur;
+    private ExecutorService executants;
+    private InventoryVerificationService verification;
+    private InventoryClient client;
+    private String url;
+    private boolean actif;
+    private final UUID id = UUID.randomUUID();
+    private final AtomicInteger appels = new AtomicInteger();
+    private final AtomicReference<Scenario> scenario = new AtomicReference<>();
+    private final AtomicReference<String> chemin = new AtomicReference<>();
+    private final AtomicReference<String> accept = new AtomicReference<>();
+
+    private record Scenario(int statut, String corps, int delaiMillis) {
+    }
+
+    @BeforeEach
+    void demarrerServeurHttpSimule() throws IOException {
+        serveur = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        executants = Executors.newCachedThreadPool();
+        serveur.setExecutor(executants);
+        scenario.set(new Scenario(200, "{\"id\":\"" + id + "\",\"nom\":\"Champ supplementaire\"}", 0));
+        serveur.createContext("/", echange -> {
+            appels.incrementAndGet();
+            chemin.set(echange.getRequestURI().getPath());
+            accept.set(echange.getRequestHeaders().getFirst("Accept"));
+            Scenario reponse = scenario.get();
+            try {
+                if (reponse.delaiMillis() > 0) {
+                    Thread.sleep(reponse.delaiMillis());
+                }
+                echange.getResponseHeaders().set("Content-Type", "application/json");
+                byte[] corps = reponse.corps().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                echange.sendResponseHeaders(reponse.statut(), reponse.statut() == 204 ? -1 : corps.length);
+                if (reponse.statut() != 204) {
+                    echange.getResponseBody().write(corps);
+                }
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            } catch (IOException exception) {
+                // Le client peut fermer sa connexion apres le timeout volontaire.
+            } finally {
+                echange.close();
+            }
+        });
+        serveur.start();
+        actif = true;
+        url = "http://localhost:" + serveur.getAddress().getPort();
+        client = new FeignClientBuilder(contexte).forType(InventoryClient.class, "inventory")
+                .url(url).customize(builder -> builder.options(new Request.Options(
+                        300, TimeUnit.MILLISECONDS, 150, TimeUnit.MILLISECONDS, false))
+                        .retryer(Retryer.NEVER_RETRY)).build();
+        verification = verification(client, url);
+    }
+
+    @AfterEach
+    void arreterServeur() throws InterruptedException {
+        if (actif) {
+            serveur.stop(0);
+        }
+        executants.shutdownNow();
+        assertTrue(executants.awaitTermination(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void decodeUnMedicamentEtIgnoreLesChampsNonUtilises() {
+        verification.verifierMedicament(id);
+        assertEquals("/api/medicaments/" + id, chemin.get());
+        assertTrue(accept.get().contains("application/json"));
+        assertEquals(1, appels.get());
+    }
+
+    @Test
+    void traduitUn404MetierValideEn404Supplier() {
+        scenario.set(new Scenario(404, "{\"code\":\"MEDICAMENT_INTROUVABLE\",\"id\":\"" + id + "\"}", 0));
+        InventoryException erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(id));
+        assertEquals(404, erreur.getStatutHttp());
+        assertEquals(404, erreur.getStatutDistant());
+        assertEquals("MEDICAMENT_INTROUVABLE", erreur.getCode());
+    }
+
+    @Test
+    void neConfondPasUn404DeRouteAvecUnMedicamentAbsent() {
+        for (String corps : new String[] {"{\"status\":404,\"error\":\"Not Found\"}", "<html>Not Found</html>",
+                "{\"code\":\"MEDICAMENT_INTROUVABLE\",\"id\":\"" + UUID.randomUUID() + "\"}"}) {
+            scenario.set(new Scenario(404, corps, 0));
+            InventoryException erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(id));
+            assertEquals(502, erreur.getStatutHttp());
+            assertEquals("INVENTORY_CONTRAT_INVALIDE", erreur.getCode());
+        }
+    }
+
+    @Test
+    void distingueRequeteRejeteeAuthentificationEtAcces() {
+        int[] statuts = {400, 401, 403};
+        String[] codes = {"INVENTORY_REQUETE_REJETEE", "INVENTORY_AUTHENTIFICATION_REFUSEE", "INVENTORY_ACCES_REFUSE"};
+        for (int index = 0; index < statuts.length; index++) {
+            scenario.set(new Scenario(statuts[index], "{}", 0));
+            InventoryException erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(id));
+            assertEquals(502, erreur.getStatutHttp());
+            assertEquals(statuts[index], erreur.getStatutDistant());
+            assertEquals(codes[index], erreur.getCode());
+        }
+        assertEquals(3, appels.get());
+    }
+
+    @Test
+    void distingueErreursServeurSaturationEtTimeoutHttp() {
+        int[] statuts = {500, 503, 504, 429, 408};
+        String[] codes = {"INVENTORY_INDISPONIBLE", "INVENTORY_INDISPONIBLE", "INVENTORY_TIMEOUT", "INVENTORY_SATURE", "INVENTORY_TIMEOUT"};
+        for (int index = 0; index < statuts.length; index++) {
+            scenario.set(new Scenario(statuts[index], "{}", 0));
+            InventoryException erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(id));
+            assertEquals(503, erreur.getStatutHttp());
+            assertEquals(statuts[index], erreur.getStatutDistant());
+            assertEquals(codes[index], erreur.getCode());
+        }
+        assertEquals(5, appels.get());
+    }
+
+    @Test
+    void refuseJsonInvalideIdentifiantAbsentOuDifferentEtReponseVide() {
+        for (String corps : new String[] {"{", "{}", "{\"id\":\"" + UUID.randomUUID() + "\"}"}) {
+            scenario.set(new Scenario(200, corps, 0));
+            InventoryException erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(id));
+            assertEquals(502, erreur.getStatutHttp());
+            assertEquals("INVENTORY_REPONSE_INVALIDE", erreur.getCode());
+        }
+        scenario.set(new Scenario(204, "", 0));
+        assertEquals(502, assertThrows(InventoryException.class, () -> verification.verifierMedicament(id)).getStatutHttp());
+    }
+
+    @Test
+    void appliqueLeTimeoutSansNouvelleTentativeAutomatique() {
+        scenario.set(new Scenario(200, "{\"id\":\"" + id + "\"}", 700));
+        InventoryException erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(id));
+        assertEquals(503, erreur.getStatutHttp());
+        assertEquals("INVENTORY_TIMEOUT", erreur.getCode());
+        assertEquals(1, appels.get());
+    }
+
+    @Test
+    void gereUneConnexionRefusee() {
+        serveur.stop(0);
+        actif = false;
+        InventoryException erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(id));
+        assertEquals(503, erreur.getStatutHttp());
+        assertEquals("INVENTORY_INJOIGNABLE", erreur.getCode());
+    }
+
+    @Test
+    void refuseUneVerificationSansUrlEtSansDiscovery() {
+        InventoryVerificationService sansUrl = verification(client, "");
+        InventoryException erreur = assertThrows(InventoryException.class, () -> sansUrl.verifierMedicament(id));
+        assertEquals("INVENTORY_NON_CONFIGURE", erreur.getCode());
+        assertEquals(503, erreur.getStatutHttp());
+        assertEquals(0, appels.get());
+    }
+
+    private InventoryVerificationService verification(InventoryClient clientFeign, String cible) {
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        beans.addBean("inventory", clientFeign);
+        return new InventoryVerificationService(beans.getBeanProvider(InventoryClient.class),
+                new InventoryProperties(cible, false, 300, 150));
+    }
+}
+
+```
+
+src/test/java/tn/pharmaflow/supplier_service/service/InventoryOffreIntegrationTests.java
+```java
+package tn.pharmaflow.supplier_service.service;
+
+import java.math.BigDecimal;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tn.pharmaflow.supplier_service.dto.inventory.InventoryMedicamentResponseDTO;
+import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.exception.ConflitConcurrenceException;
+import tn.pharmaflow.supplier_service.exception.InventoryException;
+import tn.pharmaflow.supplier_service.repository.OffreProduitRepository;
+import tn.pharmaflow.supplier_service.repository.ReservationOffreRepository;
+import tn.pharmaflow.supplier_service.testconfig.InventoryTestConfig;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("dev")
+class InventoryOffreIntegrationTests {
+    @Autowired private OffreProduitService offres;
+    @Autowired private OffreProduitRepository offreRepository;
+    @Autowired private ReservationOffreRepository reservationRepository;
+    @Autowired private InventoryTestConfig.ClientSimule inventory;
+    @Autowired private PlatformTransactionManager transactions;
+    @Autowired private MockMvc mvc;
+
+    private final UUID fournisseur = UUID.randomUUID();
+    private final Set<UUID> medicaments = new HashSet<>();
+
+    private UUID medicament() {
+        UUID id = UUID.randomUUID();
+        medicaments.add(id);
+        return id;
+    }
+
+    private OffreProduit creer(UUID medicament) {
+        return offres.creerOffre(medicament, fournisseur, new BigDecimal("12.5000"), "EUR", 100);
+    }
+
+    @AfterEach
+    void nettoyer() {
+        new TransactionTemplate(transactions).executeWithoutResult(statut -> {
+            for (OffreProduit offre : offreRepository.findByFournisseurUserId(fournisseur)) {
+                reservationRepository.deleteAll(reservationRepository.findByOffre_Id(offre.getId()));
+                reservationRepository.flush();
+                offreRepository.delete(offre);
+                offreRepository.flush();
+            }
+        });
+        medicaments.forEach(inventory::retirer);
+    }
+
+    @Test
+    void verifieAvantEnregistrementSansTransactionDistante() {
+        UUID id = medicament();
+        AtomicInteger appels = new AtomicInteger();
+        inventory.definir(id, demande -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            assertTrue(offreRepository.findByFournisseurUserId(fournisseur).isEmpty());
+            appels.incrementAndGet();
+            return new InventoryMedicamentResponseDTO(demande);
+        });
+        OffreProduit offre = creer(id);
+        assertEquals(1, appels.get());
+        assertTrue(offreRepository.existsById(offre.getId()));
+        assertEquals(id, offre.getMedicamentIdExterne());
+    }
+
+    @Test
+    void refuseUnMedicamentAbsentSansCreerOffre() {
+        UUID id = medicament();
+        inventory.definir(id, demande -> { throw new InventoryException("MEDICAMENT_INTROUVABLE", 404, 404, "Medicament absent."); });
+        assertEquals(404, assertThrows(InventoryException.class, () -> creer(id)).getStatutHttp());
+        assertTrue(offreRepository.findByFournisseurUserId(fournisseur).isEmpty());
+    }
+
+    @Test
+    void refuseUneIndisponibiliteSansCreerOffre() {
+        UUID id = medicament();
+        inventory.definir(id, demande -> { throw new InventoryException("INVENTORY_INDISPONIBLE", 503, 500, "Inventory indisponible."); });
+        assertEquals(503, assertThrows(InventoryException.class, () -> creer(id)).getStatutHttp());
+        assertTrue(offreRepository.findByFournisseurUserId(fournisseur).isEmpty());
+    }
+
+    @Test
+    void refuseUneReponseIncorrecteSansCreerOffre() {
+        UUID id = medicament();
+        inventory.definir(id, demande -> new InventoryMedicamentResponseDTO(UUID.randomUUID()));
+        assertEquals(502, assertThrows(InventoryException.class, () -> creer(id)).getStatutHttp());
+        assertTrue(offreRepository.findByFournisseurUserId(fournisseur).isEmpty());
+    }
+
+    @Test
+    void neContactePasInventoryPourDesDonneesLocalesInvalides() {
+        UUID id = medicament();
+        inventory.definir(id, demande -> { throw new AssertionError("Aucun appel distant attendu"); });
+        assertThrows(tn.pharmaflow.supplier_service.exception.BusinessException.class, () ->
+                offres.creerOffre(id, fournisseur, BigDecimal.ZERO, "EUR", 100));
+    }
+
+    @Test
+    void refuseUneTransactionAppelanteAvantLaVerification() {
+        UUID id = medicament();
+        AtomicInteger appels = new AtomicInteger();
+        inventory.definir(id, demande -> {
+            appels.incrementAndGet();
+            return new InventoryMedicamentResponseDTO(demande);
+        });
+        assertThrows(IllegalTransactionStateException.class, () ->
+                new TransactionTemplate(transactions).executeWithoutResult(statut -> creer(id)));
+        assertEquals(0, appels.get());
+        assertTrue(offreRepository.findByFournisseurUserId(fournisseur).isEmpty());
+    }
+
+    @Test
+    void revalideLeMedicamentAvantReactivation() {
+        UUID id = medicament();
+        OffreProduit offre = creer(id);
+        OffreProduit inactive = offres.desactiverOffre(offre.getId(), fournisseur, offre.getVersion());
+        inventory.definir(id, demande -> { throw new InventoryException("MEDICAMENT_INTROUVABLE", 404, 404, "Medicament absent."); });
+        assertThrows(InventoryException.class, () -> offres.activerOffre(offre.getId(), fournisseur, inactive.getVersion()));
+        assertFalse(offres.consulterOffre(offre.getId()).getActive());
+    }
+
+    @Test
+    void recontroleLaVersionApresLeTempsPasseChezInventory() {
+        UUID id = medicament();
+        OffreProduit offre = creer(id);
+        OffreProduit inactive = offres.desactiverOffre(offre.getId(), fournisseur, offre.getVersion());
+        inventory.definir(id, demande -> {
+            new TransactionTemplate(transactions).executeWithoutResult(statut -> {
+                OffreProduit concurrente = offreRepository.findById(offre.getId()).orElseThrow();
+                concurrente.setQuantiteDisponible(70);
+                offreRepository.saveAndFlush(concurrente);
+            });
+            return new InventoryMedicamentResponseDTO(demande);
+        });
+        assertThrows(ConflitConcurrenceException.class, () -> offres.activerOffre(offre.getId(), fournisseur, inactive.getVersion()));
+        OffreProduit relue = offres.consulterOffre(offre.getId());
+        assertFalse(relue.getActive());
+        assertEquals(70, relue.getQuantiteDisponible());
+    }
+
+    @Test
+    void traduitDistinctement404502Et503DansApiRest() throws Exception {
+        UUID id = medicament();
+        for (int statut : new int[] {404, 502, 503}) {
+            inventory.definir(id, demande -> { throw new InventoryException("TEST_INVENTORY", statut, statut, "Reponse Inventory simulee."); });
+            String corps = "{\"medicamentIdExterne\":\"" + id + "\",\"prixUnitaire\":12.5,\"devise\":\"EUR\",\"quantiteDisponible\":100}";
+            mvc.perform(post("/api/offres").principal(() -> fournisseur.toString())
+                    .contentType(MediaType.APPLICATION_JSON).content(corps))
+                    .andExpect(status().is(statut)).andExpect(jsonPath("$.status").value(statut))
+                    .andExpect(jsonPath("$.path").value("/api/offres"))
+                    .andExpect(jsonPath("$.trace").doesNotExist());
+        }
+        assertTrue(offreRepository.findByFournisseurUserId(fournisseur).isEmpty());
+    }
+}
+
+```
+
+src/test/java/tn/pharmaflow/supplier_service/testconfig/InventoryTestConfig.java
+```java
+package tn.pharmaflow.supplier_service.testconfig;
+
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.function.Function;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Profile;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import tn.pharmaflow.supplier_service.client.InventoryClient;
+import tn.pharmaflow.supplier_service.config.InventoryProperties;
+import tn.pharmaflow.supplier_service.dto.inventory.InventoryMedicamentResponseDTO;
+
+// Cette configuration existe uniquement dans src/test et preserve les anciens tests.
+@Configuration(proxyBeanMethods = false)
+@Profile("dev")
+public class InventoryTestConfig {
+    @Bean
+    @Primary
+    public InventoryProperties proprietesInventorySimule() {
+        return new InventoryProperties("http://inventory-simule.test", false, 1000, 2000);
+    }
+
+    @Bean
+    @Primary
+    public ClientSimule inventorySimule() {
+        return new ClientSimule();
+    }
+
+    public static class ClientSimule implements InventoryClient {
+        private final ConcurrentMap<UUID, Function<UUID, InventoryMedicamentResponseDTO>> scenarios = new ConcurrentHashMap<>();
+
+        public void definir(UUID id, Function<UUID, InventoryMedicamentResponseDTO> scenario) {
+            scenarios.put(id, scenario);
+        }
+
+        public void retirer(UUID id) {
+            scenarios.remove(id);
+        }
+
+        @Override
+        public InventoryMedicamentResponseDTO consulterMedicament(UUID id) {
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                throw new AssertionError("Un appel Inventory ne doit pas etre fait dans une transaction MySQL active.");
+            }
+            return scenarios.getOrDefault(id, InventoryMedicamentResponseDTO::new).apply(id);
+        }
+    }
+}
+
+```
+
+pom.xml
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+	<parent>
+		<groupId>org.springframework.boot</groupId>
+		<artifactId>spring-boot-starter-parent</artifactId>
+		<version>4.1.2</version>
+		<relativePath/> <!-- lookup parent from repository -->
+	</parent>
+	<groupId>tn.pharmaflow</groupId>
+	<artifactId>supplier-service</artifactId>
+	<version>0.0.1-SNAPSHOT</version>
+	<name/>
+	<description/>
+	<url/>
+	<licenses>
+		<license/>
+	</licenses>
+	<developers>
+		<developer/>
+	</developers>
+	<scm>
+		<connection/>
+		<developerConnection/>
+		<tag/>
+		<url/>
+	</scm>
+	<properties>
+		<java.version>17</java.version>
+		<spring-cloud.version>2025.1.2</spring-cloud.version>
+	</properties>
+	<dependencies>
+		<dependency>
+			<groupId>org.springframework.cloud</groupId>
+			<artifactId>spring-cloud-starter-openfeign</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-jpa</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-validation</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-webmvc</artifactId>
+		</dependency>
+
+		<dependency>
+			<groupId>com.mysql</groupId>
+			<artifactId>mysql-connector-j</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.projectlombok</groupId>
+			<artifactId>lombok</artifactId>
+			<optional>true</optional>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-jpa-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-validation-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-webmvc-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>org.springframework.cloud</groupId>
+				<artifactId>spring-cloud-dependencies</artifactId>
+				<version>${spring-cloud.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
+
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.springframework.boot</groupId>
+				<artifactId>spring-boot-maven-plugin</artifactId>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-compiler-plugin</artifactId>
+				<executions>
+					<execution>
+						<id>default-compile</id>
+						<phase>compile</phase>
+						<goals>
+							<goal>compile</goal>
+						</goals>
+						<configuration>
+							<annotationProcessorPaths>
+								<path>
+									<groupId>org.projectlombok</groupId>
+									<artifactId>lombok</artifactId>
+								</path>
+							</annotationProcessorPaths>
+						</configuration>
+					</execution>
+					<execution>
+						<id>default-testCompile</id>
+						<phase>test-compile</phase>
+						<goals>
+							<goal>testCompile</goal>
+						</goals>
+						<configuration>
+							<annotationProcessorPaths>
+								<path>
+									<groupId>org.projectlombok</groupId>
+									<artifactId>lombok</artifactId>
+								</path>
+							</annotationProcessorPaths>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
+	</build>
+
+</project>
+
+```
+
+.env.example
+```properties
+# Example values only. This file contains no real password.
+# application.properties explicitly imports .env from the working directory.
+# Copy to .env and run Maven from Backend/supplier-service.
+# Use Java properties syntax: no surrounding quotes; escape backslashes as \\.
+# Real environment variables override values in .env.
+DB_URL=jdbc:mysql://localhost:3306/supplier_db
+DB_USERNAME=supplier_app
+# Supply the real password locally; never commit it.
+DB_PASSWORD=
+
+# Provisional contract, awaiting validation and implementation by Inventory.
+# The remote inventory-service declares port 8082; this is not a live API proof.
+INVENTORY_URL=
+INVENTORY_SERVICE_ID=inventory-service
+INVENTORY_MEDICAMENTS_PATH=/api/medicaments
+INVENTORY_DISCOVERY_ENABLED=false
+INVENTORY_CONNECT_TIMEOUT_MS=1000
+INVENTORY_READ_TIMEOUT_MS=2000
+
+```

@@ -1,0 +1,345 @@
+PHASE 12 — SECURITE JWT DE SUPPLIER SERVICE
+Date : 1 decembre 2026
+
+ETAT : implementation locale verifiee — 195 tests reussis; contrat collectif a aligner.
+L'utilisateur a indique qu'un contrat de securite existe et qu'il va le preciser.
+Les details issuer/audience/roles/claims/clients/permissions ont ete demandes.
+La matrice proposee n'est donc PAS presentee comme l'accord definitif de l'equipe.
+Aucune integration avec un vrai Keycloak n'est annoncee.
+
+1. PERIMETRE
+Supplier agit maintenant comme OAuth2 Resource Server. Il valide lui-meme les JWT
+entrants avant les controllers, controle les permissions et utilise une identite
+fournisseur signee. Pas de login, inscription, mot de passe utilisateur ni nouvelle
+entite Utilisateur/Fournisseur. Aucun autre microservice modifie.
+Java 17, Spring Boot 4.1.2 et Spring Cloud 2025.1.2 conserves. Spring Security
+7.1.2 est gere par le parent Boot existant, sans version manuelle ajoutee.
+Aucun serveur Keycloak, second User Service, commit, merge, push ou staging.
+
+2. INSPECTION PREALABLE ET CONVENTIONS COLLECTIVES
+POM, controllers, facades, services, DTO, Principal, controles de propriete,
+exceptions, dev/prod, Feign et documentation phase 11 ont ete examines.
+Le Principal etait auparavant interprete directement comme UUID. Les controllers
+de reservations exigeaient aussi un Principal UUID sans verifier les permissions.
+Les lectures etaient publiques, les ecritures HTTP sans authentification configuree
+restaient 401. Ces limites sont traitees cote Supplier dans cette phase.
+
+L'inspection distante a ete actualisee par ls-remote/fetch sans fusion.
+HEAD local conserve : 82f87410d6191f011660d4ec57931365646addd7.
+origin/main observe : 3b3f23565551572aad4eb0dedabea8981b143c0d
+(nouvelle integration Order distante). Les versions distantes restent
+Boot 4.2.0 / Cloud 2026.0.0; pas de migration automatique dans Supplier.
+User Service contient le starter Resource Server mais aucune implementation de
+securite, realm, correspondance d'identite ou convention de claims exploitable
+n'a ete trouvee dans ce snapshot. Aucun Keycloak accessible n'a ete identifie
+pour des essais de tokens reels. Le contrat commun demande a l'utilisateur
+doit primer sur les propositions documentees ici quand il sera fourni.
+
+3. DEPENDANCES AJOUTEES
+- spring-boot-starter-security-oauth2-resource-server : filtres Spring Security,
+  authentification Bearer, validation JWT/Nimbus et verification des signatures.
+  Il apporte le socle Security; pas besoin de dupliquer son starter de base.
+- spring-boot-starter-security-oauth2-client : manager OAuth Client Credentials
+  de l'appel Supplier -> Inventory, avec cache/renouvellement du token technique.
+- spring-security-test (scope test) : identites authentifiees simulees dans les
+  tests metier existants, sans desactiver les filtres de production.
+Toutes les versions sont gerees par les BOM deja utilises. Pas d'adapter Keycloak
+legacy ni d'Authorization Server local. Le starter Resource Server est coherent
+avec la famille de dependances deja declaree par User Service distant.
+
+4. FICHIERS CREES ET LEUR ROLE
+Base des classes principales :
+src/main/java/tn/pharmaflow/supplier_service/security/
+
+SupplierSecurityProperties.java
+Lie les proprietes supplier.security.* : issuer, JWKS, audience, claim fournisseur,
+origine des roles (realm ou client), noms des roles humains, listes de clients
+techniques autorises et origines CORS explicites. Valide les valeurs au demarrage.
+
+SupplierSecurityConfig.java
+Declare SecurityFilterChain, le vrai decodeur Nimbus et les validateurs JWT.
+Configure sessions stateless, CORS, erreurs, routes/methodes, refus par defaut.
+Tous les profils exigent issuer/JWKS/audience; prod exige HTTPS pour les endpoints.
+Pas de switch desactivant la securite en dev, pas de form login ni de Basic.
+
+SupplierJwtDecoder.java
+Delegue la verification a Nimbus. Transforme une erreur de verification en refus
+JWT sans propager reponse distante, URL ou contenu de token. Traite aussi une cle
+inconnue dont le serveur JWKS est indisponible, sans laisser echapper un 500.
+
+KeycloakAuthoritiesConverter.java
+Transforme les roles du realm OU d'un seul client designe en permissions Spring.
+Pour Order/Emergency/supervision : exige azp dans une liste explicite ET scope
+adapte. N'importe ni tous les roles d'autres clients ni leurs privileges.
+Un compte technique reconnu n'herite pas des roles humains du meme token.
+
+SecurityErrorHandler.java
+AuthenticationEntryPoint (401) et AccessDeniedHandler (403) des filtres. Produit
+ApiErrorDTO, comme le handler MVC existant, sans stack trace ni detail du JWT.
+Ajoute WWW-Authenticate: Bearer sur 401.
+
+InventoryOAuthProperties.java
+Proprietes inventory.oauth2.*, validees quand activees. Aucune vraie valeur de
+secret par defaut. toString masque les credentials pour eviter une fuite accidentelle.
+
+InventoryOAuthConfig.java
+Prepare un client confidentiel client_credentials et un manager Spring specifique
+Inventory, actifs seulement si INVENTORY_OAUTH_ENABLED=true. Timeout token 2 s/2 s,
+secret externe, HTTPS obligatoire en prod. Cache en memoire de l'access token.
+
+InventoryBearerInterceptor.java
+Ajoute le token technique dans le seul client Feign Inventory. Ne lit pas le
+SecurityContext utilisateur. Un echec OAuth arrete l'appel (503), jamais de repli
+anonyme ni de contenu d'erreur OAuth recopie dans l'exception.
+
+Base des classes de test :
+src/test/java/tn/pharmaflow/supplier_service/security/
+- IdentitesTest.java : helpers d'identites JWT deja authentifiees SIMULEES,
+  fournisseur, Order et administrateur. Aucun usage dans les sources principales.
+- JwtSecurityIntegrationTests.java : chaine de filtres et signatures RSA reelles,
+  endpoint JWKS SIMULE, MySQL reel, verification des droits/stock/propriete/ETag.
+- SecurityConfigurationTests.java : configurations obligatoires, HTTPS, CORS,
+  distinction roles realm/client et permissions techniques.
+- InventoryOAuthTests.java : vrai protocole HTTP Client Credentials vers un serveur
+  de token SIMULE, cache, absence de relais utilisateur, echec ferme et masquage.
+
+Documentation :
+- INTEGRATION_KEYCLOAK.txt : matrice complete des 21 operations, variables, contrat
+  propose, responsabilites du groupe, CORS, erreurs et commandes de verification.
+- PHASE12_RAPPORT.txt : ce bilan pedagogique sans duplication du code.
+
+5. FICHIERS MODIFIES (17)
+- pom.xml : trois dependances, et valeurs synthetiques Surefire pour les tests
+  (issuer/JWKS/audience/listes de clients). Ces valeurs ne configurent PAS un
+  demarrage normal, ni l'archive executable.
+- src/main/resources/application.properties : configuration securite obligatoire,
+  variables externes, OAuth Inventory optionnel, logs clients sans contenu sensible.
+- .env.example : noms des variables, issuer/JWKS/audience/clients/secrets laisses
+  vides jusqu'aux valeurs confirmees; aucun secret reel.
+- web/IdentiteRequete.java : exige un JwtAuthenticationToken authentifie; extrait
+  l'UUID fournisseur depuis le claim configure, jamais automatiquement depuis sub.
+  Les reservations n'exigent plus de transformer le sujet technique en UUID.
+- controller/OffreProduitController.java et ReservationOffreController.java :
+  adaptation de la verification d'identite technique; routes et DTO conserves.
+- config/InventoryFeignConfig.java : interceptor OAuth limite au contexte Feign
+  Inventory, en conservant les timeouts, retry et decoder d'erreurs existants.
+- exception/GlobalExceptionHandler.java : logs techniques limites a URI/type
+  d'exception, sans contenu complet ni stack trace pouvant contenir des credentials.
+- src/main/resources/static/openapi.json : Bearer JWT, 401/403, droits par operation,
+  routes internes et protection de la documentation/supervision. 21 routes metier
+  conservees, aucune annonce d'integration Keycloak reelle.
+- EXPLOITATION_SUPPLIER.txt, INTEGRATION_INFRASTRUCTURE.txt,
+  CONTRATS_INTERSERVICES.txt : instructions actuelles de securite et renvoi au guide.
+- Tests controller/RestControllersTests.java, ReservationCrudRestTests.java,
+  ActuatorEndpointsTests.java, OpenApiContractTests.java et
+  service/InventoryOffreIntegrationTests.java : adaptation a la securite ci-dessous.
+Les chemins Java modifies commencent par src/main/java/tn/pharmaflow/supplier_service/
+ou src/test/java/tn/pharmaflow/supplier_service/ suivant leur categorie.
+Les entites, repositories, services/facades transactionnelles, regles metier,
+schemas, @Version et les modules RabbitMQ/outbox/inbox ne sont pas modifies.
+application-dev.properties et application-prod.properties restent inchanges.
+Les anciens rapports restent des documents historiques.
+
+6. MATRICE ET PRINCIPES DE DROITS
+Matrice preparee avant la configuration et reproduite integralement dans le guide.
+Lecture des 5 operations offres : roles humains proposes, ou Order/Emergency
+explicitement autorises avec supplier.offres.read.
+Les 5 mutations offres : FOURNISSEUR seulement; UUID signe pour creation et
+controle de propriete existant pour modification/activation/desactivation/suppression.
+Les 4 lectures reservations : client Order + supplier.reservations.read.
+Les 7 commandes reservations, alias inclus : Order + supplier.reservations.write.
+PHARMACIEN ne reserve pas directement : Order doit d'abord autoriser sa commande.
+ADMINISTRATEUR ne recoit pas arbitrairement l'ecriture des offres/reservations.
+Il peut lire les offres et acceder a info/documentation, comme la supervision
+explicitement autorisee avec supplier.monitoring.read.
+GET health reste une sonde minimale sans token; les autres Actuator sensibles
+restent desactives. Ne pas exposer les routes internes au Gateway public.
+
+Tous ces noms/choix proposes restent a rapprocher du contrat annonce par l'equipe.
+Les listes de clients sont vides par defaut : sans configuration, aucun Order ou
+Emergency ne gagne de droit technique. Un role ou un scope libre dans JSON/header
+ne donne aucun droit. Seuls les claims du JWT valide sont examines.
+
+7. EXPLICATION SIMPLE POUR LA PRESENTATION
+Spring Security est le gardien de l'API. Keycloak est le serveur d'identite qui
+connecte les utilisateurs et emet les access tokens. Supplier ne gere pas leurs
+mots de passe : il est le Resource Server qui protege les ressources metier.
+Un JWT transporte des claims signes (issuer, sujet, audience, expiration, roles).
+Il n'est pas chiffre par defaut : ne pas y mettre de secrets ni le journaliser.
+
+Authentification : verifier de qui provient un token et s'il est acceptable.
+Autorisation : decider ce que cette identite peut faire. D'ou 401 pour un JWT
+absent/invalide et 403 pour une identite valide sans droit adapte.
+SecurityFilterChain agit avant le controller. JwtDecoder charge les cles publiques,
+controle la signature RS256 puis les validateurs issuer/temps/audience.
+KeycloakAuthoritiesConverter convertit les roles/scopes en permissions utilisees
+par les regles de routes. Pas besoin de @EnableDiscoveryClient ou d'un adapter
+Keycloak pour ce mecanisme OAuth2 standard. C'est independant d'Eureka/Config.
+
+@Configuration declare les beans; @Bean expose chaine et decodeur.
+@EnableConfigurationProperties permet de lier les proprietes externes.
+@Validated, @NotBlank, @AssertTrue refusent des configurations absentes/incoherentes.
+@ConditionalOnProperty limite le module OAuth sortant a son activation explicite.
+SessionCreationPolicy.STATELESS conserve l'identite seulement pour la requete.
+CSRF est desactive car l'API utilise uniquement un Bearer explicite, sans cookie
+de connexion. Il faudrait reevaluer ce choix si le contrat changeait ce mode.
+@Transactional et @Version existants restent responsables de l'atomicite et des
+conflits de stock : la securite ne les remplace pas.
+
+Exemple : un token fournisseur a sub=identifiant-Keycloak et un claim signe
+fournisseur_user_id=UUID-User-Service. L'offre prend ce second UUID, sans accepter
+une identite envoyee dans le corps. Une modification par un autre fournisseur
+reste refusee, meme avec un JWT valide. Une version If-Match perimee reste 412.
+Order utilise son compte technique, reserve 20 sur un stock 100 : reste 80.
+Rejouer la meme demande ne deduit pas encore 20. Liberer deux fois restitue
+seulement une fois : stock 100. Ces protections metier restent testees avec JWT.
+Supplier appelle Inventory avec un token de son propre compte technique si OAuth
+sortant est active, jamais avec le JWT du pharmacien/fournisseur recopie par defaut.
+
+Gateway peut filtrer le trafic, mais un appel direct a Supplier doit aussi etre
+controle. La securite de Supplier ne repose pas sur l'absence de route directe.
+Le groupe devra garantir que les clients techniques sont reserves aux comptes de
+service; azp seul ne prouve pas le grant OAuth d'origine. Les droits sur les
+commandes appartiennent toujours a Order, qui doit les controler avant son appel.
+
+8. ADAPTATION DES 163 SCENARIOS PRECEDENTS
+Aucun scenario supprime ni filtre de securite desactive.
+RestControllersTests/ReservationCrudRestTests : anciennes lambdas Principal
+remplacees par identites JWT authentifiees SIMULEES avec permissions adaptees.
+Les lectures utilisent une identite Order de lecture; les commandes reservations
+utilisent Order; les mutations offres utilisent le fournisseur de la fixture.
+Les assertions de prix, stock, idempotence, transitions, versions et JSON restent.
+Le test de Principal libre invalide reste volontairement 401.
+Les requetes anonymes de commande restent anonymes pour verifier leur refus.
+
+ActuatorEndpointsTests : admin pour info et pour verifier que les endpoints
+sensibles restent inexistants; health minimal reste anonyme. Assertions de
+contenu/info/absence de details et refus d'ecriture health conservees.
+OpenApiContractTests : admin pour lire le fichier et verification du schema Bearer
+a la place de l'ancienne assertion d'absence de mecanisme de securite.
+Le controle de correspondance exacte des 21 operations/DTO/parametres reste actif.
+InventoryOffreIntegrationTests : son appel HTTP obtient une identite fournisseur
+simulee pour continuer a tester reellement les reponses metier 404/502/503.
+
+Seules deux assertions de routage changent : route inconnue et PATCH reservation
+non autorise sont maintenant 403 avant MVC, au lieu de 404/405. Ce ne sont pas des
+regles de stock supprimees; c'est l'effet du refus par defaut de SecurityFilterChain.
+Les tests de ressource inexistante sur une route autorisee restent 404.
+Les autres anciens fichiers de test sont inchanges.
+
+9. SCENARIOS DE SECURITE AJOUTES
+Validation cryptographique via la vraie chaine et vrai decodeur : JWT absent,
+malforme, mauvaise signature, expiration, nbf futur, issuer/audience incorrects,
+absence exp; serveur JWKS indisponible pour une cle inconnue.
+Droits : fournisseur proprietaire/non proprietaire, pharmacien/admin sans droits
+d'ecriture, absence ou malformation du claim UUID, absence de repli sur sub,
+JSON/header d'usurpation, Order autorise, client inconnu/scope insuffisant,
+Emergency lecture seulement, securite info/OpenAPI, CORS explicite et sessions.
+Les tests positifs exercant le metier utilisent MySQL reel et profil dev.
+La verification Inventory metier y reste simulee comme dans les phases precedentes.
+
+Configuration : issuer/JWKS/audience obligatoires meme dev; production HTTPS,
+URL invalide, CORS wildcard et roles humains confondus refuses; selection realm
+ou client; absence d'heritage des roles humains pour un compte technique.
+Client Credentials : vraie requete HTTP vers token endpoint SIMULE, grant/scope,
+cache, pas de relais utilisateur, 503 sans secret ni repli anonyme, HTTPS prod.
+Les cles RSA sont generees en memoire pour les tests, jamais dans Git.
+
+10. VERIFICATIONS ET RESULTATS
+PowerShell depuis Backend/supplier-service, JAVA_HOME :
+C:\Users\RAYEN\.jdks\corretto-17.0.15 (Java 17).
+
+.\mvnw.cmd clean compile
+BUILD SUCCESS, 70 sources principales, javac release 17, 17,239 s.
+Derniere compilation apres correction du traitement d'erreur JWKS.
+
+.\mvnw.cmd test
+BUILD SUCCESS, 195 tests, 0 echec, 0 erreur, 0 ignore, 23 classes de test.
+Derniere execution complete : 1 min 42 s.
+163 scenarios precedents + 32 nouveaux :
+22 JwtSecurityIntegrationTests, 7 SecurityConfigurationTests, 3 InventoryOAuthTests.
+MySQL reel 8.4.13, supplier_db, port local 3307, profil dev pour les contextes JPA.
+Pas de H2 ni de suppression de tests. Les schedulers reseau/expiration restent
+controles par Surefire comme precedemment; leurs tests explicites sont executes.
+Resultats detailles : target/surefire-reports, exclus de Git.
+
+.\mvnw.cmd package -DskipTests
+BUILD SUCCESS, 17,761 s, apres execution reussie de toute la suite. Cette commande
+supplementaire de packaging ne remplace pas les tests precedents.
+Archive inspectee : Security core, OAuth2 Client, JOSE et Resource Server 7.1.2.
+Aucun .env, helper d'identite ou classe de simulation de tests dans le JAR.
+
+Controle HTTP hors classes de test : sonde Java temporaire exterieure au depot,
+lancement de la classe principale avec uniquement target/classes et dependances
+runtime. La sonde refuse la presence de test-classes et du faux Inventory de test.
+MySQL reel, profil dev, serveur HTTP Supplier sur port ephemere. Signature RSA
+reelle, cles en memoire et endpoint JWKS SIMULE, pas de serveur Keycloak commun.
+Les neuf verifications ont toutes donne le resultat attendu :
+- GET /actuator/health sans token : 200.
+- GET /api/offres sans token : 401.
+- GET /api/offres token pharmacien valide : 200.
+- GET /api/offres token signe avec mauvaise audience : 401.
+- GET /actuator/info sans token : 401.
+- GET /actuator/info token pharmacien : 403.
+- GET /actuator/info token administrateur : 200.
+- GET /openapi.json token administrateur : 200.
+- GET /api/reservations token pharmacien : 403.
+La sonde verifie que les reponses ne contiennent pas le token utilise et referme
+les serveurs Supplier/JWKS. Aucun processus d'audit Supplier laisse actif.
+
+JAR final reel lance en prod avec DB_* externes, mais issuer/JWKS/audience vides :
+code de sortie 1, erreur de configuration securite detectee, aucun demarrage
+Started SupplierServiceApplication. Le refus de configuration manquante en prod
+n'est donc pas seulement une assertion sur un fichier properties.
+Les tests de contexte couvrent aussi l'absence de chaque parametre dans dev/prod
+et le refus de HTTP pour issuer/JWKS/token endpoint en prod.
+
+git diff --check : aucune erreur. Aucun changement hors Backend/supplier-service.
+Comparaison avec l'etat initial : 14 fichiers crees, 17 modifies, listes ci-dessus.
+Les vieux tests conservent leurs effectifs; leurs adaptations sont explicitees.
+git check-ignore confirme .env, .env.local et target exclus; .env non modifie.
+Aucune occurrence des secrets locaux connus dans les fichiers candidats Git.
+Les valeurs JWT des tests sont synthetiques; aucune cle privee n'est sauvegardee.
+Le fetch n'a pas fusionne origin/main; HEAD et configuration Git sont conserves.
+
+Les suites ont produit 315 evenements outbox pour leurs offres de test supprimees.
+Nettoyage cible apres capture des UUID, uniquement ces UUID et en reverifiant
+l'absence de l'offre correspondante; aucun effacement global du metier.
+Etat final controle : offre_produit=0, reservation_offre=0, supplier_outbox=0,
+supplier_inbox=0. Aucun changement de modele/schema n'a ete ajoute par la phase.
+
+11. PROBLEMES IDENTIFIES ET CORRIGES PENDANT LES VERIFICATIONS
+- Un ancien test HTTP Inventory utilisait encore un Principal libre : le filtre
+  repondait 401 avant son assertion 404. Adaptation de son identite simulee, en
+  conservant les assertions de traitement 404/502/503 et l'absence de creation.
+- Le client OAuth personnalise laissait le convertisseur JSON generique lire la
+  reponse token avant le convertisseur OAuth specialise. Il n'obtenait pas d'access
+  token. Configuration explicite des convertisseurs Form/OAuth avec l'API actuelle
+  Spring 7; test Client Credentials positif et cache rejoues avec succes.
+- Une panne JWKS pouvait produire AuthenticationServiceException et laisser
+  remonter une erreur technique. Ajout du delegate SupplierJwtDecoder qui refuse
+  proprement ce token avec 401 generique; aucun contournement de signature.
+- La sonde temporaire recherchait initialement le mot Bearer dans les reponses,
+  present legitimement dans OpenAPI. Elle verifie maintenant l'absence du token
+  effectivement utilise; les 9 scenarios HTTP ont ete rejoues avec succes.
+
+12. LIMITES ET CONTRATS A CONFIRMER
+Le contrat existant annonce par l'utilisateur n'a pas encore ete communique dans
+les messages disponibles. Il faut rapprocher issuer, audience, emplacement/noms
+des roles, identifiant signe User Service, clients et permissions de la matrice.
+Sans valeurs de securite, un demarrage normal est volontairement refuse, meme dev.
+Les valeurs Surefire synthetiques ne sont pas des valeurs Keycloak a reutiliser.
+Aucun JWT emis par un Keycloak reel n'a ete fourni ni utilise; aucun secret demande.
+Les signatures/tests HTTP locaux ne prouvent pas la configuration des mappers
+Keycloak, l'emission des audiences, les droits du vrai Order, ni le filtrage Gateway.
+Client Credentials sortant reste optionnel jusqu'au contrat Inventory reel; ne pas
+presenter un ancien appel non authentifie comme un appel securise valide.
+Valider rotation/revocation/caches, scopes, HTTPS, CORS et exposition interne avec
+les responsables des services. Aucun autre membre contacte automatiquement.
+RabbitMQ/Eureka/Config/Gateway collectifs restent soumis aux limites de phase 11.
+La phase suivante n'est pas commencee.
+
+REFERENCES
+https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html
+https://docs.spring.io/spring-security/reference/7.1/servlet/oauth2/client/authorized-clients.html
+https://www.keycloak.org/docs/latest/server_admin/index.html

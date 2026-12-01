@@ -1,0 +1,5 @@
+# Only the executable artifact is needed; no source or local secret enters context.
+**
+!Dockerfile
+!target/
+!target/supplier-service-*.jar

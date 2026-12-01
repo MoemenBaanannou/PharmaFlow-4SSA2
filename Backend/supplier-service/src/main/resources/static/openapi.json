@@ -1,0 +1,1838 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "PharmaFlow Supplier Service",
+    "version": "0.0.1-SNAPSHOT",
+    "description": "Contrat REST securise : 21 operations metier, Bearer JWT signe, issuer/expiration/audience verifies. Roles et claims Keycloak PROVISOIRES; integration avec un vrai Keycloak non validee. Proprietes, stock, idempotence et ETag conserves."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "Origine courante; port via SERVER_PORT (8081 par defaut)."
+    }
+  ],
+  "tags": [
+    {
+      "name": "Offres",
+      "description": "Offres produit et controle du fournisseur proprietaire."
+    },
+    {
+      "name": "Reservations",
+      "description": "Routes internes Order; compte technique autorise et scopes de reservation obligatoires."
+    },
+    {
+      "name": "Supervision",
+      "description": "Actuator: uniquement health et info en lecture, aucune configuration sensible."
+    }
+  ],
+  "paths": {
+    "/api/offres": {
+      "get": {
+        "tags": [
+          "Offres"
+        ],
+        "operationId": "listerOffres",
+        "summary": "Lister les offres",
+        "description": "Retourne toutes les offres ou seulement les actives. Liste vide possible; aucune pagination actuellement. Autorisation : FOURNISSEUR/PHARMACIEN/ADMINISTRATEUR ou client Order/Emergency autorise avec scope supplier.offres.read.",
+        "parameters": [
+          {
+            "name": "actives",
+            "in": "query",
+            "description": "true: uniquement actives; false: toutes.",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OffreProduitResponseDTO"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-required-permission": "OFFRES_READ"
+      },
+      "post": {
+        "tags": [
+          "Offres"
+        ],
+        "operationId": "creerOffre",
+        "summary": "Creer une offre",
+        "description": "Le fournisseur vient du principal serveur. Verifie le medicament via Inventory hors transaction MySQL, puis enregistre l'offre active. Aucun id, version, active ou fournisseurUserId n'est accepte dans le JSON. JWT valide et permission adaptee obligatoires. Aucun identifiant fourni librement par le client n.est accepte. Autorisation : FOURNISSEUR avec UUID fournisseur issu du claim signe; propriete obligatoire pour une offre existante.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OffreProduitRequestDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Ressource creee ou reservation identique rejouee.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OffreProduitResponseDTO"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "ETag fort opaque, par exemple \"0\". Renvoyer exactement cette valeur dans If-Match.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^\"(0|[1-9][0-9]*)\"$"
+                },
+                "example": "\"0\""
+              },
+              "Location": {
+                "description": "Chemin relatif de la ressource consultee/creee.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Erreur409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Erreur502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Erreur503"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-requires-server-principal": true,
+        "x-required-permission": "OFFRES_WRITE"
+      }
+    },
+    "/api/offres/{id}": {
+      "get": {
+        "tags": [
+          "Offres"
+        ],
+        "operationId": "consulterOffre",
+        "summary": "Consulter une offre",
+        "description": "Renvoie le DTO et un ETag. La version n'est pas exposee dans le JSON. Autorisation : FOURNISSEUR/PHARMACIEN/ADMINISTRATEUR ou client Order/Emergency autorise avec scope supplier.offres.read.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifiant UUID id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OffreProduitResponseDTO"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "ETag fort opaque, par exemple \"0\". Renvoyer exactement cette valeur dans If-Match.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^\"(0|[1-9][0-9]*)\"$"
+                },
+                "example": "\"0\""
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-required-permission": "OFFRES_READ"
+      },
+      "put": {
+        "tags": [
+          "Offres"
+        ],
+        "operationId": "modifierOffre",
+        "summary": "Modifier prix, devise et stock libre",
+        "description": "Les trois champs sont requis et modifies atomiquement. Medicament et fournisseur immuables. Devise figee des la premiere reservation, meme terminee. Quantite = stock libre absolu, pas stock initial ni delta. Aucun appel Inventory. JWT valide et permission adaptee obligatoires. Aucun identifiant fourni librement par le client n.est accepte. Autorisation : FOURNISSEUR avec UUID fournisseur issu du claim signe; propriete obligatoire pour une offre existante.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifiant UUID id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Un seul ETag fort renvoye par GET /api/offres/{id}. Ni W/, ni *, ni liste. Obligatoire.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\"(0|[1-9][0-9]*)\"$",
+              "example": "\"0\""
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OffreProduitUpdateDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OffreProduitResponseDTO"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "ETag fort opaque, par exemple \"0\". Renvoyer exactement cette valeur dans If-Match.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^\"(0|[1-9][0-9]*)\"$"
+                },
+                "example": "\"0\""
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Erreur409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Erreur412"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-requires-server-principal": true,
+        "x-required-permission": "OFFRES_WRITE"
+      },
+      "delete": {
+        "tags": [
+          "Offres"
+        ],
+        "operationId": "supprimerOffre",
+        "summary": "Supprimer une offre sans historique",
+        "description": "Suppression refusee si une reservation existe, quel que soit son statut. Desactiver l'offre pour conserver son historique. JWT valide et permission adaptee obligatoires. Aucun identifiant fourni librement par le client n.est accepte. Autorisation : FOURNISSEUR avec UUID fournisseur issu du claim signe; propriete obligatoire pour une offre existante.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifiant UUID id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Un seul ETag fort renvoye par GET /api/offres/{id}. Ni W/, ni *, ni liste. Obligatoire.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\"(0|[1-9][0-9]*)\"$",
+              "example": "\"0\""
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Suppression realisee, aucun corps."
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Erreur409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Erreur412"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-requires-server-principal": true,
+        "x-required-permission": "OFFRES_WRITE"
+      }
+    },
+    "/api/offres/fournisseur/{fournisseurUserId}": {
+      "get": {
+        "tags": [
+          "Offres"
+        ],
+        "operationId": "offresParFournisseur",
+        "summary": "Rechercher par fournisseur",
+        "description": "Aucun appel au microservice utilisateur; filtre sur l'identifiant externe, liste vide si inconnu. Autorisation : FOURNISSEUR/PHARMACIEN/ADMINISTRATEUR ou client Order/Emergency autorise avec scope supplier.offres.read.",
+        "parameters": [
+          {
+            "name": "fournisseurUserId",
+            "in": "path",
+            "description": "Identifiant UUID fournisseurUserId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OffreProduitResponseDTO"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-required-permission": "OFFRES_READ"
+      }
+    },
+    "/api/offres/medicament/{medicamentIdExterne}": {
+      "get": {
+        "tags": [
+          "Offres"
+        ],
+        "operationId": "offresParMedicament",
+        "summary": "Rechercher par medicament",
+        "description": "Lecture locale sans appel Inventory; liste vide si aucun resultat. Autorisation : FOURNISSEUR/PHARMACIEN/ADMINISTRATEUR ou client Order/Emergency autorise avec scope supplier.offres.read.",
+        "parameters": [
+          {
+            "name": "medicamentIdExterne",
+            "in": "path",
+            "description": "Identifiant UUID medicamentIdExterne",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OffreProduitResponseDTO"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-required-permission": "OFFRES_READ"
+      }
+    },
+    "/api/offres/{id}/disponibilite": {
+      "get": {
+        "tags": [
+          "Offres"
+        ],
+        "operationId": "disponibiliteOffre",
+        "summary": "Consulter la disponibilite",
+        "description": "Photographie du stock libre, ne reserve rien et ne garantit pas le stock lors d'un appel ulterieur. disponible = active && stock >= quantite. Autorisation : FOURNISSEUR/PHARMACIEN/ADMINISTRATEUR ou client Order/Emergency autorise avec scope supplier.offres.read.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifiant UUID id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          },
+          {
+            "name": "quantite",
+            "in": "query",
+            "description": "Quantite demandee strictement positive.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "default": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisponibiliteOffreResponseDTO"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-required-permission": "OFFRES_READ"
+      }
+    },
+    "/api/offres/{id}/activation": {
+      "patch": {
+        "tags": [
+          "Offres"
+        ],
+        "operationId": "activerOffre",
+        "summary": "Activer une offre",
+        "description": "Verifie a nouveau le medicament via Inventory hors transaction MySQL, puis recontrole la version et active l'offre. JWT valide et permission adaptee obligatoires. Aucun identifiant fourni librement par le client n.est accepte. Autorisation : FOURNISSEUR avec UUID fournisseur issu du claim signe; propriete obligatoire pour une offre existante.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifiant UUID id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Un seul ETag fort renvoye par GET /api/offres/{id}. Ni W/, ni *, ni liste. Obligatoire.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\"(0|[1-9][0-9]*)\"$",
+              "example": "\"0\""
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OffreProduitResponseDTO"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "ETag fort opaque, par exemple \"0\". Renvoyer exactement cette valeur dans If-Match.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^\"(0|[1-9][0-9]*)\"$"
+                },
+                "example": "\"0\""
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Erreur409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Erreur412"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Erreur502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Erreur503"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-requires-server-principal": true,
+        "x-required-permission": "OFFRES_WRITE"
+      }
+    },
+    "/api/offres/{id}/desactivation": {
+      "patch": {
+        "tags": [
+          "Offres"
+        ],
+        "operationId": "desactiverOffre",
+        "summary": "Desactiver une offre",
+        "description": "Desactive l'offre sans appel Inventory. Les reservations existantes restent valides; les nouvelles sont refusees. JWT valide et permission adaptee obligatoires. Aucun identifiant fourni librement par le client n.est accepte. Autorisation : FOURNISSEUR avec UUID fournisseur issu du claim signe; propriete obligatoire pour une offre existante.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifiant UUID id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Un seul ETag fort renvoye par GET /api/offres/{id}. Ni W/, ni *, ni liste. Obligatoire.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\"(0|[1-9][0-9]*)\"$",
+              "example": "\"0\""
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OffreProduitResponseDTO"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "ETag fort opaque, par exemple \"0\". Renvoyer exactement cette valeur dans If-Match.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^\"(0|[1-9][0-9]*)\"$"
+                },
+                "example": "\"0\""
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Erreur409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Erreur412"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-requires-server-principal": true,
+        "x-required-permission": "OFFRES_WRITE"
+      }
+    },
+    "/api/reservations": {
+      "get": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "listerReservations",
+        "summary": "Lister les reservations",
+        "description": "Lecture locale, tous statuts. Aucune suppression de l'historique ni pagination. Les reservations supprimees logiquement sont exclues. Autorisation : INTERNE Order uniquement : client azp autorise ET scope supplier.reservations.read.",
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReservationOffreResponseDTO"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-internal": true,
+        "x-required-permission": "supplier.reservations.read"
+      },
+      "post": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "creerReservation",
+        "summary": "Reserver du stock",
+        "description": "Exige une offre locale active avec stock suffisant et une expiration future. Deduit le stock une seule fois dans la transaction. Rejouer exactement la meme cle et les memes donnees renvoie la reservation existante, meme terminee, avec HTTP 201 et Location. Une autre demande avec la meme cle produit 409. Aucun appel Inventory. JWT valide et permission adaptee obligatoires. Aucun identifiant fourni librement par le client n.est accepte. Apres un PUT, la comparaison d'idempotence utilise la quantite initiale, pas la quantite modifiee; le rejeu renvoie l'etat courant. Apres suppression logique, la meme cle renvoie 409 et ne recree rien. Autorisation : INTERNE Order uniquement : client azp autorise ET scope supplier.reservations.write.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReservationOffreRequestDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Ressource creee ou reservation identique rejouee.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationOffreResponseDTO"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Chemin relatif de la ressource consultee/creee.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Erreur409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-requires-server-principal": true,
+        "x-internal": true,
+        "x-required-permission": "supplier.reservations.write"
+      }
+    },
+    "/api/reservations/{id}": {
+      "get": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "consulterReservation",
+        "summary": "Consulter une reservation",
+        "description": "Retourne le DTO plat et son ETag fort, sans version JSON. Une reservation supprimee logiquement renvoie 404. Autorisation : INTERNE Order uniquement : client azp autorise ET scope supplier.reservations.read.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifiant UUID id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationOffreResponseDTO"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "ETag fort opaque, par exemple \"0\". Renvoyer exactement cette valeur dans If-Match.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^\"(0|[1-9][0-9]*)\"$"
+                },
+                "example": "\"0\""
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-internal": true,
+        "x-required-permission": "supplier.reservations.read"
+      },
+      "put": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "modifierReservation",
+        "summary": "Modifier la quantite d'une reservation ACTIVE",
+        "description": "Uniquement ACTIVE non echue. Offre, commande, cle et expiration immuables. Stock ajuste par la difference: 20 -> 30 consomme 10 supplementaires; 30 -> 10 restitue 20. Une augmentation exige une offre active et le stock libre suffisant; une reduction reste possible sur offre inactive. Ecriture atomique, version et debordement entier controles. L'empreinte initiale de creation est conservee pour les rejeux idempotents. Compte Order autorise avec JWT et scope technique obligatoire. Autorisation : INTERNE Order uniquement : client azp autorise ET scope supplier.reservations.write.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant UUID de la ressource.",
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Un seul ETag fort retourne par GET de cette reservation; obligatoire. Exemple: \"0\". Ni *, ni W/, ni liste.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\"(0|[1-9][0-9]*)\"$",
+              "example": "\"0\""
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReservationOffreUpdateDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Quantite modifiee avec nouvel ETag.",
+            "headers": {
+              "ETag": {
+                "description": "ETag fort opaque, par exemple \"0\". Renvoyer exactement cette valeur dans If-Match.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^\"(0|[1-9][0-9]*)\"$"
+                },
+                "example": "\"0\""
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationOffreResponseDTO"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Erreur409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Erreur412"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-requires-server-principal": true,
+        "x-internal": true,
+        "x-required-permission": "supplier.reservations.write"
+      },
+      "delete": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "supprimerReservation",
+        "summary": "Annuler puis supprimer logiquement une reservation",
+        "description": "ACTIVE: liberation (ou expiration si echeance atteinte) puis archivage dans la meme transaction; LIBEREE/EXPIREE: archivage sans restitution supplementaire; CONFIRMEE: 409. Le stock n'est restitue qu'une fois. Ligne, cle et historique conserves, mais GET/listes ordinaires ne l'exposent plus. Un nouveau DELETE renvoie 404 sans changer le stock. Reutiliser sa cle de creation renvoie 409, sans recreation. Les autorisations Order restent a integrer. Compte Order autorise avec JWT et scope technique obligatoire. Autorisation : INTERNE Order uniquement : client azp autorise ET scope supplier.reservations.write.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant UUID de la ressource.",
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Un seul ETag fort retourne par GET de cette reservation; obligatoire. Exemple: \"0\". Ni *, ni W/, ni liste.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\"(0|[1-9][0-9]*)\"$",
+              "example": "\"0\""
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Suppression logique realisee; aucun corps."
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Erreur409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Erreur412"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-requires-server-principal": true,
+        "x-internal": true,
+        "x-required-permission": "supplier.reservations.write"
+      }
+    },
+    "/api/reservations/commande/{commandeIdExterne}": {
+      "get": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "reservationsParCommande",
+        "summary": "Rechercher par commande",
+        "description": "Filtre local sur l'identifiant externe; liste vide si aucune reservation, sans verifier Order. Les reservations supprimees logiquement sont exclues. Autorisation : INTERNE Order uniquement : client azp autorise ET scope supplier.reservations.read.",
+        "parameters": [
+          {
+            "name": "commandeIdExterne",
+            "in": "path",
+            "description": "Identifiant UUID commandeIdExterne",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReservationOffreResponseDTO"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-internal": true,
+        "x-required-permission": "supplier.reservations.read"
+      }
+    },
+    "/api/reservations/offre/{offreId}": {
+      "get": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "reservationsParOffre",
+        "summary": "Rechercher par offre",
+        "description": "Verifie l'existence de l'offre locale; liste vide si elle existe sans reservation. Les reservations supprimees logiquement sont exclues. Autorisation : INTERNE Order uniquement : client azp autorise ET scope supplier.reservations.read.",
+        "parameters": [
+          {
+            "name": "offreId",
+            "in": "path",
+            "description": "Identifiant UUID offreId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReservationOffreResponseDTO"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-internal": true,
+        "x-required-permission": "supplier.reservations.read"
+      }
+    },
+    "/api/reservations/{id}/confirmation": {
+      "post": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "confirmerReservation",
+        "summary": "Confirmer une reservation",
+        "description": "ACTIVE non echue -> CONFIRMEE, sans second debit. CONFIRMEE -> CONFIRMEE est un rejeu sans effet. LIBEREE, EXPIREE ou ACTIVE echue: 409. Une confirmation echue ne restitue pas le stock: le traitement d'expiration doit etre execute. JWT valide et permission adaptee obligatoires. Aucun identifiant fourni librement par le client n.est accepte. Autorisation : INTERNE Order uniquement : client azp autorise ET scope supplier.reservations.write.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifiant UUID id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationOffreResponseDTO"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Erreur409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-requires-server-principal": true,
+        "x-internal": true,
+        "x-required-permission": "supplier.reservations.write"
+      }
+    },
+    "/api/reservations/{id}/liberation": {
+      "post": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "libererReservation",
+        "summary": "Liberer une reservation",
+        "description": "ACTIVE -> LIBEREE ou EXPIREE si echeance atteinte, stock restitue une seule fois. LIBEREE/EXPIREE: rejeu sans effet. CONFIRMEE: 409. Regle CommandeAnnulee apres confirmation a valider avec Order. JWT valide et permission adaptee obligatoires. Aucun identifiant fourni librement par le client n.est accepte. Autorisation : INTERNE Order uniquement : client azp autorise ET scope supplier.reservations.write.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifiant UUID id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationOffreResponseDTO"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Erreur409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-requires-server-principal": true,
+        "x-internal": true,
+        "x-required-permission": "supplier.reservations.write"
+      }
+    },
+    "/api/reservations/{id}/liberer": {
+      "post": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "libererReservationContratInitial",
+        "summary": "Liberer une reservation",
+        "description": "Alias du contrat initial; memes regles et meme service que /liberation. ACTIVE -> LIBEREE ou EXPIREE si echeance atteinte, stock restitue une seule fois. LIBEREE/EXPIREE: rejeu sans effet. CONFIRMEE: 409. Regle CommandeAnnulee apres confirmation a valider avec Order. JWT valide et permission adaptee obligatoires. Aucun identifiant fourni librement par le client n.est accepte. Autorisation : INTERNE Order uniquement : client azp autorise ET scope supplier.reservations.write.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Identifiant UUID id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation reussie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationOffreResponseDTO"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Erreur409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-requires-server-principal": true,
+        "x-internal": true,
+        "x-required-permission": "supplier.reservations.write"
+      }
+    },
+    "/api/offres/{id}/reservations": {
+      "post": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "reserverDepuisOffre",
+        "summary": "Reserver du stock",
+        "description": "Route du contrat initial. L'offre vient du chemin; aucun offreId dans le JSON. Memes regles/idempotence que POST /api/reservations.  Compte Order autorise avec JWT et scope technique obligatoire. Autorisation : INTERNE Order uniquement : client azp autorise ET scope supplier.reservations.write.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReservationOffreCreationDTO"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Ressource creee ou reservation identique rejouee.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationOffreResponseDTO"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Chemin relatif de la ressource consultee/creee.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Erreur400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Erreur404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Erreur409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Erreur500"
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-requires-server-principal": true,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant UUID de la ressource.",
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          }
+        ],
+        "x-internal": true,
+        "x-required-permission": "supplier.reservations.write"
+      }
+    },
+    "/actuator/health": {
+      "get": {
+        "tags": [
+          "Supervision"
+        ],
+        "operationId": "sante",
+        "summary": "Etat de sante sans details",
+        "description": "Controle la sante locale, dont MySQL. Inventory n'est pas une dependance globale de sante. Aucun composant ni parametre de connexion affiche.",
+        "responses": {
+          "200": {
+            "description": "UP",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "DOWN ou OUT_OF_SERVICE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/actuator/info": {
+      "get": {
+        "tags": [
+          "Supervision"
+        ],
+        "operationId": "informationsPubliques",
+        "summary": "Informations minimales reservees a administration/supervision",
+        "description": "Nom du service et statut provisoire du contrat Inventory uniquement. Pas de variables, config, Git, Java ni informations de base. Autorisation : ADMINISTRATEUR ou client de supervision autorise avec scope supplier.monitoring.read.",
+        "responses": {
+          "200": {
+            "description": "Informations minimales accessibles avec une permission de supervision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InfoApplicationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Erreur401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Erreur403"
+          }
+        },
+        "x-required-permission": "MONITORING_READ"
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "UUID": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "Prix": {
+        "type": "number",
+        "minimum": 0,
+        "exclusiveMinimum": true,
+        "multipleOf": 0.0001,
+        "description": "Prix strictement positif, BigDecimal (15 chiffres entiers et 4 decimales au maximum).",
+        "example": 12.5
+      },
+      "Devise": {
+        "type": "string",
+        "pattern": "^[A-Z]{3}$",
+        "minLength": 3,
+        "maxLength": 3,
+        "example": "TND",
+        "description": "Trois lettres majuscules. La liste ISO 4217 n'est pas verifiee."
+      },
+      "Stock": {
+        "type": "integer",
+        "format": "int32",
+        "minimum": 0,
+        "maximum": 2147483647,
+        "description": "Stock libre apres deduction des reservations, zero autorise."
+      },
+      "QuantiteReservation": {
+        "type": "integer",
+        "format": "int32",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "ExpirationLocale": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?$",
+        "example": "2026-12-01T12:30:00.123456",
+        "description": "LocalDateTime sans fuseau ni suffixe Z, interprete selon la convention UTC du service. Future a la premiere creation, normalisee a la microseconde. Ce n'est pas un date-time RFC 3339 avec offset."
+      },
+      "StatutReservation": {
+        "type": "string",
+        "enum": [
+          "ACTIVE",
+          "CONFIRMEE",
+          "LIBEREE",
+          "EXPIREE"
+        ],
+        "description": "ACTIVE -> CONFIRMEE, LIBEREE ou EXPIREE. Etats terminaux: aucune liberation d'une reservation confirmee."
+      },
+      "OffreProduitRequestDTO": {
+        "type": "object",
+        "required": [
+          "medicamentIdExterne",
+          "prixUnitaire",
+          "devise",
+          "quantiteDisponible"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "medicamentIdExterne": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "prixUnitaire": {
+            "$ref": "#/components/schemas/Prix"
+          },
+          "devise": {
+            "$ref": "#/components/schemas/Devise"
+          },
+          "quantiteDisponible": {
+            "$ref": "#/components/schemas/Stock"
+          }
+        }
+      },
+      "OffreProduitUpdateDTO": {
+        "type": "object",
+        "required": [
+          "prixUnitaire",
+          "devise",
+          "quantiteDisponible"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "prixUnitaire": {
+            "$ref": "#/components/schemas/Prix"
+          },
+          "devise": {
+            "$ref": "#/components/schemas/Devise"
+          },
+          "quantiteDisponible": {
+            "$ref": "#/components/schemas/Stock"
+          }
+        }
+      },
+      "OffreProduitResponseDTO": {
+        "type": "object",
+        "required": [
+          "id",
+          "medicamentIdExterne",
+          "fournisseurUserId",
+          "prixUnitaire",
+          "devise",
+          "quantiteDisponible",
+          "active"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "medicamentIdExterne": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "fournisseurUserId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "prixUnitaire": {
+            "$ref": "#/components/schemas/Prix"
+          },
+          "devise": {
+            "$ref": "#/components/schemas/Devise"
+          },
+          "quantiteDisponible": {
+            "$ref": "#/components/schemas/Stock"
+          },
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DisponibiliteOffreResponseDTO": {
+        "type": "object",
+        "required": [
+          "offreId",
+          "active",
+          "quantiteDisponible",
+          "quantiteDemandee",
+          "disponible"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "offreId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "quantiteDisponible": {
+            "$ref": "#/components/schemas/Stock"
+          },
+          "quantiteDemandee": {
+            "$ref": "#/components/schemas/QuantiteReservation"
+          },
+          "disponible": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ReservationOffreRequestDTO": {
+        "type": "object",
+        "required": [
+          "offreId",
+          "commandeIdExterne",
+          "quantite",
+          "cleIdempotence",
+          "expireLe"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "offreId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "commandeIdExterne": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "quantite": {
+            "$ref": "#/components/schemas/QuantiteReservation"
+          },
+          "cleIdempotence": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": ".*\\S.*",
+            "description": "Obligatoire et non blanche, sensible a la casse et aux espaces. Une cle identique doit conserver offre, commande, quantite et expiration."
+          },
+          "expireLe": {
+            "$ref": "#/components/schemas/ExpirationLocale"
+          }
+        }
+      },
+      "ReservationOffreResponseDTO": {
+        "type": "object",
+        "required": [
+          "id",
+          "offreId",
+          "commandeIdExterne",
+          "quantite",
+          "statut",
+          "cleIdempotence",
+          "expireLe"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "offreId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "commandeIdExterne": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "quantite": {
+            "$ref": "#/components/schemas/QuantiteReservation"
+          },
+          "statut": {
+            "$ref": "#/components/schemas/StatutReservation"
+          },
+          "cleIdempotence": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "expireLe": {
+            "$ref": "#/components/schemas/ExpirationLocale"
+          }
+        }
+      },
+      "ApiErrorDTO": {
+        "type": "object",
+        "required": [
+          "timestamp",
+          "status",
+          "error",
+          "message",
+          "path"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "ReservationOffreCreationDTO": {
+        "type": "object",
+        "required": [
+          "commandeIdExterne",
+          "quantite",
+          "cleIdempotence",
+          "expireLe"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "commandeIdExterne": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "quantite": {
+            "$ref": "#/components/schemas/QuantiteReservation"
+          },
+          "cleIdempotence": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": ".*\\S.*",
+            "description": "Obligatoire et non blanche, sensible a la casse et aux espaces. Une cle identique doit conserver offre, commande, quantite et expiration."
+          },
+          "expireLe": {
+            "$ref": "#/components/schemas/ExpirationLocale"
+          }
+        }
+      },
+      "ReservationOffreUpdateDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "quantite"
+        ],
+        "properties": {
+          "quantite": {
+            "$ref": "#/components/schemas/QuantiteReservation"
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "UP"
+          }
+        }
+      },
+      "InfoApplicationResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "application"
+        ],
+        "properties": {
+          "application": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "nom",
+              "contratInventory"
+            ],
+            "properties": {
+              "nom": {
+                "type": "string",
+                "enum": [
+                  "supplier-service"
+                ]
+              },
+              "contratInventory": {
+                "type": "string",
+                "enum": [
+                  "provisoire"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "Erreur400": {
+        "description": "JSON, DTO, UUID, parametre ou If-Match invalide/manquant; expiration initiale non future.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorDTO"
+            }
+          }
+        }
+      },
+      "Erreur401": {
+        "description": "JWT absent, invalide, expire, mauvais issuer ou audience : erreur structuree 401.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorDTO"
+            }
+          }
+        }
+      },
+      "Erreur403": {
+        "description": "JWT valide mais permission insuffisante, mapping fournisseur absent/invalide ou fournisseur non proprietaire.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorDTO"
+            }
+          }
+        }
+      },
+      "Erreur404": {
+        "description": "Ressource locale introuvable; pour creation/activation d'offre, medicament absent selon le contrat Inventory provisoire.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorDTO"
+            }
+          }
+        }
+      },
+      "Erreur409": {
+        "description": "Regle metier ou concurrence: stock insuffisant, offre inactive, devise figee, historique, cle reutilisee, transition interdite. En cas de concurrence, relire et reessayer sans changer la cle de la meme reservation.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorDTO"
+            }
+          }
+        }
+      },
+      "Erreur412": {
+        "description": "ETag If-Match depasse. Relire l'offre ou la reservation pour obtenir son nouvel ETag.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorDTO"
+            }
+          }
+        }
+      },
+      "Erreur500": {
+        "description": "Erreur technique interne; aucun detail technique n'est retourne.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorDTO"
+            }
+          }
+        }
+      },
+      "Erreur502": {
+        "description": "Inventory a retourne un contrat/reponse invalide ou rejete l'appel (400/401/403). Un 404 sans erreur metier valide est aussi un 502.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorDTO"
+            }
+          }
+        }
+      },
+      "Erreur503": {
+        "description": "Inventory absent, non configure, injoignable, sature, en erreur serveur ou en timeout. Aucune offre creee/activee par cet appel.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiErrorDTO"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "BearerJwt": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Access token Keycloak. Audience Supplier obligatoire. Contrat provisoire : voir INTEGRATION_KEYCLOAK.txt."
+      }
+    }
+  },
+  "x-inventory-contract": {
+    "status": "PROVISOIRE - A VALIDER",
+    "document": "CONTRAT_INVENTORY_PROVISOIRE.txt",
+    "route": "GET ${INVENTORY_URL}${INVENTORY_MEDICAMENTS_PATH}/{id}",
+    "defaultPath": "/api/medicaments",
+    "realCommunicationVerified": false
+  },
+  "x-expiration-trigger": {
+    "enabledByDefault": true,
+    "enabledVariable": "RESERVATION_EXPIRATION_ENABLED",
+    "intervalMillisVariable": "RESERVATION_EXPIRATION_INTERVAL_MS",
+    "defaultIntervalMillis": 60000,
+    "initialDelayMillisVariable": "RESERVATION_EXPIRATION_INITIAL_DELAY_MS",
+    "defaultInitialDelayMillis": 10000,
+    "concurrency": "Lot transactionnel existant, @Version, nouvelle lecture au passage suivant apres conflit."
+  },
+  "security": [
+    {
+      "BearerJwt": []
+    }
+  ],
+  "x-authentication-status": "RESOURCE_SERVER_JWT_IMPLEMENTE - Keycloak reel et contrat collectif encore a valider"
+}

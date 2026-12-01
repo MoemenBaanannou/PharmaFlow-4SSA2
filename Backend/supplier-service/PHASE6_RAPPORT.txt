@@ -1,0 +1,1796 @@
+Rapport pédagogique de la phase 6 de Supplier Service
+
+Résultat vérifié
+
+Compilation propre réussie avec Java 17 et Spring Boot 4.1.2. La suite globale
+exécute 73 tests avec 0 échec, 0 erreur et aucun test ignoré. Les 46 tests des
+phases précédentes sont conservés. Vingt-cinq tests REST sur MySQL réel et deux
+tests du gestionnaire d'erreurs ont été ajoutés. Dix-huit requêtes ont ensuite
+été vérifiées sur un vrai serveur Tomcat, profil dev, port temporaire 55144.
+
+Ce rapport contient les explications, les endpoints, les réponses HTTP réelles
+capturées et le code intégral des vingt fichiers de source ou configuration
+créés ou modifiés. Les fichiers de secrets locaux ne sont pas inclus.
+
+Limite de sécurité à comprendre dès le départ
+
+Keycloak n'est pas intégré. Cette phase n'ajoute ni fournisseur d'identité,
+ni validation JWT, ni authentification locale, ni simulation d'authentification
+accessible par un en-tête HTTP. Les lectures restent publiques et les contrôles
+de rôles restent à réaliser. L'API n'est donc pas annoncée comme sécurisée.
+
+Les écritures exigent un Principal déjà fourni par le serveur. Sans ce
+Principal, elles retournent 401. Un fournisseurUserId dans le JSON ou un
+en-tête X-Fournisseur-Id ne devient jamais une preuve d'identité.
+
+MockMvc fournit un Principal comme fixture de test afin de vérifier les chemins
+de succès, les contrôles de propriétaire et les règles métier. Cela n'ajoute
+aucun moyen d'authentification au serveur réel : pendant les essais réseau,
+les écritures ordinaires ont bien retourné 401.
+
+L'adaptateur actuel lit un UUID dans Principal.getName(). La future intégration
+devra valider le JWT et les rôles, puis confirmer la correspondance entre le
+subject Keycloak et l'identifiant User Service utilisé comme fournisseurUserId.
+Si ces identifiants sont différents, l'adaptateur devra résoudre cette
+correspondance. Aucun contrat User Service n'est inventé dans cette phase.
+
+Inspection et préservation de l'existant
+
+Les signatures publiques des deux services, leurs exceptions, les deux entités,
+les repositories et le rapport PHASE5_RAPPORT.txt ont été examinés avant les
+modifications. Les constructeurs des entités et les transitions de réservation
+sont conservés. Les sept fichiers Java de test préexistants sont inchangés,
+vérification faite par leurs empreintes SHA-256.
+
+Les signatures existantes des services sont conservées. Seule la consultation
+estDisponible(id, quantiteDemandee) est ajoutée à OffreProduitService pour
+répondre à l'endpoint de disponibilité. Elle ne réserve rien et ne modifie
+aucune règle de création, confirmation, libération ou expiration.
+
+Les entités, repositories, ReservationOffreService et dépendances Maven ne
+sont pas modifiés. Aucun autre microservice, aucune configuration Git, aucun
+commit et aucun push ne sont concernés. Aucun ajout OpenFeign ou RabbitMQ.
+
+Entity, DTO, Mapper, Controller et Service
+
+Une Entity décrit les données persistées, les associations JPA, les contraintes
+SQL et le verrouillage optimiste. Elle peut contenir des proxies LAZY et une
+relation bidirectionnelle. La sérialiser directement exposerait le modèle
+interne, pourrait déclencher des accès SQL tardifs et des boucles JSON.
+
+Un DTO décrit précisément les données acceptées ou retournées par une API.
+Les DTO de cette phase sont des records Java 17 : leur constructeur, leurs
+accesseurs et leur égalité de valeur sont générés par Java. Ils ne sont pas
+des entités, ne créent aucune table et n'ont pas besoin de Lombok.
+
+Le Mapper réalise une conversion de représentation. Il ne réserve pas de
+stock, ne contrôle pas l'authentification et ne modifie aucune association.
+Le Controller traite HTTP : route, paramètres, corps JSON, en-têtes et statut.
+Le Service métier conserve les décisions et les transactions du domaine.
+
+Les deux façades service.api regroupent les appels des services existants et
+la conversion DTO dans une transaction. Elles ne réimplémentent pas les règles
+de réservation. Elles assurent notamment que le PUT reste atomique et que
+les associations nécessaires au mapping sont accessibles avec open-in-view=false.
+
+Fichiers DTO créés
+
+OffreProduitRequestDTO : corps de création contenant medicamentIdExterne,
+prixUnitaire, devise et quantiteDisponible. Le propriétaire ne provient pas
+du JSON : il est fourni séparément par le Principal du serveur.
+
+OffreProduitUpdateDTO : remplacement des trois champs modifiables prixUnitaire,
+devise et quantiteDisponible. Ils sont tous obligatoires pour PUT. L'activité
+est gérée par les routes PATCH dédiées. Le médicament et le propriétaire ne
+peuvent pas être réaffectés par ce DTO.
+
+OffreProduitResponseDTO : vue plate de l'offre. L'id généré est lisible pour
+identifier la ressource et appeler ses routes ; il n'est jamais accepté comme
+champ de création ou de modification. La version et la collection reservations
+ne sont pas présentes dans le JSON. Le propriétaire est une référence externe
+retournée comme donnée, pas comme justificatif d'identité.
+
+DisponibiliteOffreResponseDTO : offreId, active, quantiteDisponible,
+quantiteDemandee et disponible. Cette consultation donne un instantané et
+ne garantit pas qu'une réservation future réussira : le service métier
+revérifie le stock dans sa transaction d'écriture.
+
+ReservationOffreRequestDTO : offreId, commandeIdExterne, quantite,
+cleIdempotence et expireLe. Aucun id, statut ou version n'est accepté.
+L'échéance n'a volontairement pas @Future : une répétition idempotente peut
+porter la date passée de la demande initiale. Le service existant vérifie
+la date future uniquement pour une nouvelle clé, après recherche de la clé.
+
+ReservationOffreResponseDTO : id, offreId, commandeIdExterne, quantite,
+statut, cleIdempotence et expireLe. Aucun objet offre imbriqué, aucune version
+et aucune collection de réservations ne sont sérialisés.
+
+ApiErrorDTO : timestamp (Instant UTC), status (nombre HTTP), error (libellé),
+message et path. Aucun champ de stack trace, de cause SQL ou de classe Java.
+
+Annotations de validation des DTO
+
+@NotNull impose les UUID, quantités, prix et échéance obligatoires.
+@NotBlank refuse une devise ou une clé vide ou composée uniquement d'espaces.
+@Positive impose un prix et une quantité réservée strictement positifs.
+@PositiveOrZero autorise le stock libre égal à zéro et refuse le négatif.
+@Digits(integer=15, fraction=4) respecte DECIMAL(19,4).
+@Pattern(regexp="[A-Z]{3}") vérifie le format de devise, sans prétendre
+interroger un registre exhaustif des devises.
+@Size(max=128) borne la longueur de la clé d'idempotence.
+
+Le fichier application.properties reçoit deux propriétés Jackson :
+spring.jackson.deserialization.fail-on-unknown-properties=true refuse les
+champs non prévus, notamment id, version et un propriétaire injecté dans le JSON.
+spring.jackson.deserialization.accept-float-as-int=false refuse 2.5 pour une
+quantité entière au lieu de la tronquer silencieusement.
+
+La configuration SQL, les variables DB_URL/DB_USERNAME/DB_PASSWORD et
+ddl-auto=update uniquement dans application-dev.properties restent inchangés.
+
+Mappers et méthodes
+
+@Component rend chaque mapper injectable par Spring, sans bibliothèque de
+génération supplémentaire.
+
+OffreProduitMapper.versEntite(requete, fournisseurAuthentifie) utilise le
+constructeur OffreProduit existant pour organiser les données de création.
+Cette entité intermédiaire n'est pas persistée par le mapper. La façade
+transmet ses valeurs à creerOffre, qui reste responsable de la vraie création.
+Le fournisseur est fourni séparément et ne vient jamais du corps JSON.
+
+OffreProduitMapper.versResponse(offre) copie uniquement les champs publics du
+DTO. Le prix est représenté avec quatre décimales afin de garder une forme
+cohérente entre création et relecture. Il n'y a pas de conversion de devise.
+Les valeurs sont déjà validées au maximum à quatre décimales : aucun arrondi
+monétaire supplémentaire n'est introduit.
+
+ReservationOffreMapper.versResponse(reservation) extrait l'identifiant de
+l'offre et les valeurs simples. Il ne modifie ni l'offre ni les réservations.
+Son appel se fait dans la transaction de la façade API, avant fermeture du
+contexte JPA, pour ne pas dépendre d'Open EntityManager In View.
+
+Façade OffreProduitApiService
+
+@Service déclare un composant applicatif. @Transactional(readOnly=true) est
+le mode par défaut des lectures. Les écritures portent @Transactional.
+Le constructeur reçoit le service métier et le mapper existants.
+
+consulter(id) appelle consulterOffre et retourne un DTO accompagné de son
+ETag dans une enveloppe Java interne ReponseOffre. Cette enveloppe n'est pas
+sérialisée comme corps HTTP : le Controller sépare le DTO et l'en-tête.
+
+lister(actives), parFournisseur(id) et parMedicament(id) appellent les recherches
+existantes puis mappent les résultats. disponibilite(id, quantite) associe les
+données de l'offre et le résultat de estDisponible. Cette règle de consultation
+reste dans OffreProduitService, pas dans le Controller.
+
+creer(requete, fournisseurAuthentifie) utilise le mapper de création puis
+le service métier. modifier(id, fournisseurAuthentifie, version, requete)
+vérifie la précondition HTTP et appelle modifierPrix, modifierDevise et
+modifierQuantiteDisponible dans UNE transaction englobante. Si la devise est
+figée, la modification de prix déjà envoyée au SQL est annulée avec le reste.
+Ce rollback complet est vérifié par un test REST.
+
+activer, desactiver et supprimer vérifient la précondition puis délèguent
+aux méthodes métier correspondantes. reponse(offre) est un helper de mapping.
+Les contrôles métier de propriétaire, stock, devise et historique restent
+dans OffreProduitService.
+
+Façade ReservationOffreApiService
+
+Elle reçoit ReservationOffreService et ReservationOffreMapper. lister,
+consulter, parCommande et parOffre délèguent puis mappent dans une transaction
+de lecture. creer transmet les cinq paramètres du DTO à creerReservation.
+confirmer et liberer appellent les opérations existantes. Ces trois écritures
+restent transactionnelles et retournent uniquement des DTO.
+
+Aucun contrôleur ne contient de débit, restitution ou changement de statut.
+La confirmation après échéance, la libération d'une confirmée et les répétitions
+d'idempotence conservent les règles de la phase 5.
+
+HTTP, ETag et If-Match
+
+La version JPA n'est pas un champ du corps JSON. GET d'une offre, POST de
+création et réponses de modification retournent un ETag, par exemple "0".
+Le client doit recopier cet ETag dans If-Match pour PUT, PATCH et DELETE.
+Il ne doit pas calculer lui-même la prochaine valeur. Un PUT peut appeler
+plusieurs écritures métier, donc la version finale peut avancer de plusieurs
+unités ; le token doit être traité comme opaque.
+
+VersionHttp.etag(version) construit cet en-tête. lire(ifMatch) accepte un seul
+ETag fort numérique retourné par l'API ; une absence, une forme faible, une liste, un joker ou une forme invalide est refusée avec 400 dans ce contrat.
+verifier(courante, attendue) refuse un token dépassé avec 412 Precondition Failed.
+Un conflit métier ou une course détectée ensuite par @Version reste un 409.
+
+La précondition HTTP ne remplace pas @Version ni les contrôles du propriétaire.
+Les versions reçues ne sont jamais affectées au champ technique de l'entité.
+Les listes ne fournissent pas un ETag par élément : consulter l'offre ciblée
+avant de la modifier.
+
+Référence HTTP pour If-Match et la précondition échouée :
+https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1
+
+Controllers et annotations
+
+@RestController associe un Controller Spring MVC et la sérialisation des
+valeurs retournées dans le corps HTTP. Les retours sont des DTO ou des listes
+de DTO ; aucun retour ne porte une Entity JPA.
+
+@RequestMapping fixe le préfixe /api/offres ou /api/reservations.
+@GetMapping, @PostMapping, @PutMapping, @PatchMapping et @DeleteMapping
+associent une méthode HTTP et un chemin à une méthode Java.
+
+@RequestBody demande à Jackson de lire le JSON et de construire le record DTO.
+@Valid déclenche la validation de ses contraintes avant l'opération métier.
+@PathVariable convertit un morceau de route en UUID ; un UUID invalide produit
+400. @RequestParam lit actives ou quantite dans la query string. @Positive
+sur la quantité de disponibilité utilise la validation des paramètres MVC.
+@RequestHeader lit If-Match. Principal est fourni par la requête serveur,
+pas par le corps JSON ni par un en-tête d'identité inventé par l'application.
+
+ResponseEntity permet de choisir le statut et les en-têtes Location ou ETag.
+Le POST de création retourne 201 avec Location ; DELETE autorisé retourne
+204 sans corps. Les lectures et opérations de statut réussies retournent 200.
+
+OffreProduitController.lister traite GET /api/offres et le filtre actives.
+consulter traite GET par id. parFournisseur et parMedicament portent les
+recherches dédiées. disponibilite transmet la quantité demandée.
+creer, modifier, activer, desactiver et supprimer récupèrent le Principal,
+les DTO ou en-têtes requis, appellent la façade et construisent la réponse.
+
+ReservationOffreController.lister, consulter, parCommande et parOffre portent
+les quatre consultations. creer exige le Principal, transmet le DTO et
+retourne 201 avec Location. confirmer et liberer exigent le Principal et
+retournent le DTO d'état avec 200. Le contrôle des rôles ou du périmètre
+Order/pharmacie reste à définir avec la vraie sécurité de la phase suivante.
+
+IdentiteRequete.exiger(principal) est un point d'adaptation vers la future
+sécurité. Il retourne le UUID du nom de Principal ou refuse avec 401. Il ne
+valide aucun token lui-même et n'accepte aucun remplacement dans le JSON.
+
+Endpoints disponibles
+
+GET    /api/offres                           200, liste ; ?actives=true facultatif
+GET    /api/offres/{id}                      200 et ETag ; 404 si absent
+GET    /api/offres/fournisseur/{id}           200, liste
+GET    /api/offres/medicament/{id}            200, liste
+GET    /api/offres/{id}/disponibilite         200 ; ?quantite=1 par défaut
+POST   /api/offres                          201 et Location/ETag ; Principal requis
+PUT    /api/offres/{id}                      200 et ETag ; Principal et If-Match requis
+PATCH  /api/offres/{id}/activation           200 et ETag ; Principal et If-Match requis
+PATCH  /api/offres/{id}/desactivation        200 et ETag ; Principal et If-Match requis
+DELETE /api/offres/{id}                      204 ; Principal et If-Match requis
+GET    /api/reservations                     200, liste
+GET    /api/reservations/{id}                200 ; 404 si absent
+GET    /api/reservations/commande/{id}        200, liste
+GET    /api/reservations/offre/{id}           200, liste ; 404 si offre absente
+POST   /api/reservations                     201 et Location ; Principal requis
+POST   /api/reservations/{id}/confirmation  200 ; Principal requis
+POST   /api/reservations/{id}/liberation     200 ; Principal requis
+
+Le rejeu idempotent de POST /api/reservations reproduit une réponse 201 avec
+le même id et la même Location. Ce rejeu n'ajoute ni réservation ni débit.
+
+Gestion des erreurs
+
+@RestControllerAdvice déclare un gestionnaire commun aux Controllers.
+@ExceptionHandler choisit la méthode selon le type d'exception. Le choix le
+plus spécifique permet de traiter ResourceNotFoundException avant la règle
+générique de BusinessException.
+
+introuvable traite ResourceNotFoundException avec 404.
+metier retourne 400 pour DONNEES_INVALIDES/EXPIRATION_INVALIDE, 403 pour
+ACCES_INTERDIT et 409 pour les autres conflits métier, dont la concurrence.
+validation transforme les erreurs de @Valid en messages de champs triés, sans
+inclure les valeurs rejetées. jsonInvalide retourne 400 pour un JSON mal formé
+ou des champs interdits. parametresInvalides couvre les UUID, en-têtes et
+paramètres invalides ou manquants, y compris HandlerMethodValidationException.
+http conserve les statuts explicites 400, 401 et 412 de l'adaptateur HTTP.
+technique conserve les erreurs HTTP 4xx du framework, dont 404/405, ainsi que
+leurs en-têtes utiles comme Allow. Pour les autres exceptions, elle retourne
+500 avec un message générique et journalise les détails uniquement côté serveur.
+repondre construit toujours ApiErrorDTO et l'horodatage UTC.
+
+Références Spring :
+https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html
+https://docs.spring.io/spring-boot/4.1/reference/features/json.html
+
+Tests ajoutés et annotations de test
+
+RestControllersTests utilise @SpringBootTest, @ActiveProfiles("dev") et
+@AutoConfigureMockMvc (package Spring Boot 4 org.springframework.boot.webmvc.
+test.autoconfigure). Les requêtes traversent les vrais Controllers, façades,
+services et repositories vers MySQL 8.4.13 sur le port 3307. Il n'y a ni H2,
+ni mock de repository ou de service métier. JsonMapper est celui de Jackson 3,
+déjà fourni par Spring Boot, sans dépendance ajoutée.
+
+@Autowired injecte MockMvc, JsonMapper, services, repositories, gestionnaire
+transactionnel et horloge. Les données de chaque test portent un UUID de
+fournisseur généré uniquement pour cette fixture. @AfterEach retire ces seules
+offres et leurs réservations dans une transaction technique de nettoyage.
+Les opérations testées peuvent réellement committer ou annuler leurs écritures.
+Le nettoyage n'est pas un endpoint de suppression d'historique.
+
+Les 25 méthodes testent création/consultation/recherches, disponibilité,
+PUT et rollback complet, activation/désactivation, suppression autorisée ou
+refusée avec historique, 404 structurées, validations, champs interdits,
+JSON mal formé et quantité décimale, If-Match, absence de Principal, autre
+propriétaire, création/confirmation/libération, double libération, idempotence,
+conflits métier, consultations plates des réservations, écritures anonymes
+refusées et conservation des statuts standards 404/405 avec Allow.
+
+Les helpers nouvelleOffre et reserver préparent des fixtures via les services.
+requeteReservation, corpsReservation, corpsCreation et corpsModification
+construisent des DTO/JSON de test. etag lit le vrai en-tête de GET et
+identifiant extrait le UUID réellement retourné par une création.
+Le Principal injecté par MockMvc est une fixture serveur de test ; il n'est
+pas déduit d'un en-tête d'identité et ne prouve pas une intégration Keycloak.
+
+GlobalExceptionHandlerTests construit un MockMvc standalone avec l'advice et
+un minuscule Controller de test. @BeforeEach prépare ce contexte isolé.
+@TestComponent empêche ce Controller d'être scanné comme composant applicatif.
+Un scénario provoque volontairement une erreur technique pour vérifier le
+JSON 500 sans détail confidentiel ; l'autre vérifie le 409 de concurrence.
+La route de test /__tests/technique retourne bien 404 sur le vrai serveur.
+Une trace technique peut apparaître dans le journal de ce test volontaire,
+mais elle n'est pas renvoyée au client et ne correspond pas à un échec JUnit.
+
+Commandes et résultats réels
+
+Depuis Backend/supplier-service :
+$env:JAVA_HOME = 'C:\Users\RAYEN\.jdks\corretto-17.0.15'
+.\mvnw.cmd compile
+.\mvnw.cmd '-Dtest=RestControllersTests,GlobalExceptionHandlerTests' test
+.\mvnw.cmd clean compile
+.\mvnw.cmd test
+git diff --check
+
+Résultat ciblé : 27 tests, 0 échec, 0 erreur, 0 ignoré. BUILD SUCCESS.
+Compilation propre : 30 fichiers Java de production, cible Java 17. BUILD SUCCESS.
+Résultat global :
+- RestControllersTests : 25 tests réussis.
+- EntitesJpaTests : 6 tests réussis.
+- GlobalExceptionHandlerTests : 2 tests réussis.
+- RepositoriesJpaTests : 8 tests réussis.
+- OffreProduitServiceTests : 10 tests réussis.
+- ReservationOffreServiceTests : 21 tests réussis.
+- SupplierServiceApplicationTests : 1 test réussi.
+TOTAL : 73 tests, 0 échec, 0 erreur, 0 ignoré. BUILD SUCCESS.
+
+Démarrage réseau effectué ensuite :
+$env:SERVER_ADDRESS = '127.0.0.1'
+.\mvnw.cmd spring-boot:run '-Dspring-boot.run.profiles=dev' '-Dspring-boot.run.arguments=--server.port=0'
+
+Tomcat a démarré sur 55144. Les 18 requêtes réseau sont reproduites plus bas.
+Des fixtures SQL temporaires et cohérentes (offre : stock libre 80 ; réservation
+ACTIVE de 20) ont préparé les consultations. Ce n'est pas une création HTTP
+authentifiée. Aucun Principal ou JWT n'a été injecté dans ces requêtes réseau.
+Les fixtures ont été supprimées ensuite et l'application arrêtée. MySQL reste
+disponible. Les succès POST 201, PUT/PATCH 200, DELETE 204 et opérations de statut
+ont été vérifiés par les tests MockMvc avec le Principal de fixture.
+
+Pour relancer manuellement :
+.\mvnw.cmd spring-boot:run '-Dspring-boot.run.profiles=dev'
+Le port par défaut sera 8080 sauf autre configuration. Les UUID des exemples
+capturés ci-dessous désignent des fixtures retirées après vérification.
+
+Bilan et points restant à traiter
+
+Dix-huit fichiers Java sont créés : sept DTO, deux mappers, deux Controllers,
+deux façades API, deux helpers web, un advice et deux fichiers de tests.
+Deux fichiers existants sont modifiés : OffreProduitService.java et
+application.properties. Leurs contenus complets figurent dans ce rapport.
+Ce rapport constitue le fichier documentaire supplémentaire de la phase.
+
+Aucun échec n'a été constaté lors des vérifications de cette phase. Les points
+sensibles ont été traités explicitement : rollback du PUT, proxies LAZY,
+propriétaire fourni par le serveur, champs techniques non modifiables et
+précondition de concurrence sans champ version dans les DTO JSON.
+
+Les lectures publiques, l'absence d'authentification réseau et les rôles non
+contrôlés restent des limites réelles. L'API ne doit pas être présentée comme
+sécurisée. Keycloak et la résolution de l'identité User Service appartiennent
+à une phase ultérieure. Aucun token factice n'est proposé pour contourner 401.
+
+CommandeAnnulee après CONFIRMEE reste à clarifier avec Order. Le service
+continue de refuser cette libération. Les contrats des autres services ne
+sont pas inventés. OpenFeign, RabbitMQ et l'outbox ne sont pas ajoutés ici.
+
+Requêtes HTTP réseau et réponses JSON réellement capturées
+
+
+GET http://127.0.0.1:55144/api/offres
+Reponse HTTP 200
+[{"id":"0366e32f-84d7-45ce-8faf-3003803d4288","medicamentIdExterne":"2fd831d5-9e57-4626-b9da-c2df7599a2db","fournisseurUserId":"e3f764f2-2cbc-4ce5-8448-e3b3112e3b8f","prixUnitaire":12.5000,"devise":"EUR","quantiteDisponible":80,"active":true}]
+
+GET http://127.0.0.1:55144/api/offres/0366e32f-84d7-45ce-8faf-3003803d4288
+Reponse HTTP 200
+ETag: "1"
+{"id":"0366e32f-84d7-45ce-8faf-3003803d4288","medicamentIdExterne":"2fd831d5-9e57-4626-b9da-c2df7599a2db","fournisseurUserId":"e3f764f2-2cbc-4ce5-8448-e3b3112e3b8f","prixUnitaire":12.5000,"devise":"EUR","quantiteDisponible":80,"active":true}
+
+GET http://127.0.0.1:55144/api/offres/fournisseur/e3f764f2-2cbc-4ce5-8448-e3b3112e3b8f
+Reponse HTTP 200
+[{"id":"0366e32f-84d7-45ce-8faf-3003803d4288","medicamentIdExterne":"2fd831d5-9e57-4626-b9da-c2df7599a2db","fournisseurUserId":"e3f764f2-2cbc-4ce5-8448-e3b3112e3b8f","prixUnitaire":12.5000,"devise":"EUR","quantiteDisponible":80,"active":true}]
+
+GET http://127.0.0.1:55144/api/offres/medicament/2fd831d5-9e57-4626-b9da-c2df7599a2db
+Reponse HTTP 200
+[{"id":"0366e32f-84d7-45ce-8faf-3003803d4288","medicamentIdExterne":"2fd831d5-9e57-4626-b9da-c2df7599a2db","fournisseurUserId":"e3f764f2-2cbc-4ce5-8448-e3b3112e3b8f","prixUnitaire":12.5000,"devise":"EUR","quantiteDisponible":80,"active":true}]
+
+GET http://127.0.0.1:55144/api/offres/0366e32f-84d7-45ce-8faf-3003803d4288/disponibilite?quantite=20
+Reponse HTTP 200
+{"offreId":"0366e32f-84d7-45ce-8faf-3003803d4288","active":true,"quantiteDisponible":80,"quantiteDemandee":20,"disponible":true}
+
+GET http://127.0.0.1:55144/api/reservations
+Reponse HTTP 200
+[{"id":"b7fc5c02-5e60-4016-b7b4-db0110727cee","offreId":"0366e32f-84d7-45ce-8faf-3003803d4288","commandeIdExterne":"79d8de4c-a84e-4f20-add2-0f55cb1da57d","quantite":20,"statut":"ACTIVE","cleIdempotence":"581539d4-4ad9-456b-bc1a-2e7fe73f1d7a","expireLe":"2026-11-30T19:19:09.118909"}]
+
+GET http://127.0.0.1:55144/api/reservations/b7fc5c02-5e60-4016-b7b4-db0110727cee
+Reponse HTTP 200
+{"id":"b7fc5c02-5e60-4016-b7b4-db0110727cee","offreId":"0366e32f-84d7-45ce-8faf-3003803d4288","commandeIdExterne":"79d8de4c-a84e-4f20-add2-0f55cb1da57d","quantite":20,"statut":"ACTIVE","cleIdempotence":"581539d4-4ad9-456b-bc1a-2e7fe73f1d7a","expireLe":"2026-11-30T19:19:09.118909"}
+
+GET http://127.0.0.1:55144/api/reservations/commande/79d8de4c-a84e-4f20-add2-0f55cb1da57d
+Reponse HTTP 200
+[{"id":"b7fc5c02-5e60-4016-b7b4-db0110727cee","offreId":"0366e32f-84d7-45ce-8faf-3003803d4288","commandeIdExterne":"79d8de4c-a84e-4f20-add2-0f55cb1da57d","quantite":20,"statut":"ACTIVE","cleIdempotence":"581539d4-4ad9-456b-bc1a-2e7fe73f1d7a","expireLe":"2026-11-30T19:19:09.118909"}]
+
+GET http://127.0.0.1:55144/api/reservations/offre/0366e32f-84d7-45ce-8faf-3003803d4288
+Reponse HTTP 200
+[{"id":"b7fc5c02-5e60-4016-b7b4-db0110727cee","offreId":"0366e32f-84d7-45ce-8faf-3003803d4288","commandeIdExterne":"79d8de4c-a84e-4f20-add2-0f55cb1da57d","quantite":20,"statut":"ACTIVE","cleIdempotence":"581539d4-4ad9-456b-bc1a-2e7fe73f1d7a","expireLe":"2026-11-30T19:19:09.118909"}]
+
+GET http://127.0.0.1:55144/api/offres/c56dc147-a406-4648-95be-bc7c5eb44172
+Reponse HTTP 404
+{"timestamp":"2026-11-30T17:19:10.902331800Z","status":404,"error":"Not Found","message":"Offre introuvable : c56dc147-a406-4648-95be-bc7c5eb44172","path":"/api/offres/c56dc147-a406-4648-95be-bc7c5eb44172"}
+
+GET http://127.0.0.1:55144/api/offres/pas-un-uuid
+Reponse HTTP 400
+{"timestamp":"2026-11-30T17:19:10.993297400Z","status":400,"error":"Bad Request","message":"Parametre, identifiant ou en-tete invalide ou manquant.","path":"/api/offres/pas-un-uuid"}
+
+GET http://127.0.0.1:55144/api/offres/0366e32f-84d7-45ce-8faf-3003803d4288/disponibilite?quantite=0
+Reponse HTTP 400
+{"timestamp":"2026-11-30T17:19:11.039953700Z","status":400,"error":"Bad Request","message":"Parametre, identifiant ou en-tete invalide ou manquant.","path":"/api/offres/0366e32f-84d7-45ce-8faf-3003803d4288/disponibilite"}
+
+POST http://127.0.0.1:55144/api/offres
+Content-Type: application/json
+{"devise":"EUR","medicamentIdExterne":"2fd831d5-9e57-4626-b9da-c2df7599a2db","prixUnitaire":12.5,"quantiteDisponible":100}
+Reponse HTTP 401
+{"timestamp":"2026-11-30T17:19:11.186044600Z","status":401,"error":"Unauthorized","message":"Un principal authentifie fourni par le serveur est requis; Keycloak reste a integrer.","path":"/api/offres"}
+
+POST http://127.0.0.1:55144/api/offres
+Content-Type: application/json
+{}
+Reponse HTTP 400
+{"timestamp":"2026-11-30T17:19:11.202083500Z","status":400,"error":"Bad Request","message":"devise : ne doit pas être vide; medicamentIdExterne : ne doit pas être nul; prixUnitaire : ne doit pas être nul; quantiteDisponible : ne doit pas être nul","path":"/api/offres"}
+
+POST http://127.0.0.1:55144/api/reservations
+Content-Type: application/json
+{"quantite":1,"commandeIdExterne":"79d8de4c-a84e-4f20-add2-0f55cb1da57d","expireLe":"2026-11-30T18:19:09.118909","cleIdempotence":"72d079bd-6d8f-4e86-8d13-d867c7d0d79a","offreId":"0366e32f-84d7-45ce-8faf-3003803d4288"}
+Reponse HTTP 401
+{"timestamp":"2026-11-30T17:19:11.231563500Z","status":401,"error":"Unauthorized","message":"Un principal authentifie fourni par le serveur est requis; Keycloak reste a integrer.","path":"/api/reservations"}
+
+POST http://127.0.0.1:55144/api/reservations/b7fc5c02-5e60-4016-b7b4-db0110727cee/confirmation
+Reponse HTTP 401
+{"timestamp":"2026-11-30T17:19:11.267115600Z","status":401,"error":"Unauthorized","message":"Un principal authentifie fourni par le serveur est requis; Keycloak reste a integrer.","path":"/api/reservations/b7fc5c02-5e60-4016-b7b4-db0110727cee/confirmation"}
+
+POST http://127.0.0.1:55144/api/reservations/b7fc5c02-5e60-4016-b7b4-db0110727cee/liberation
+Reponse HTTP 401
+{"timestamp":"2026-11-30T17:19:11.274057400Z","status":401,"error":"Unauthorized","message":"Un principal authentifie fourni par le serveur est requis; Keycloak reste a integrer.","path":"/api/reservations/b7fc5c02-5e60-4016-b7b4-db0110727cee/liberation"}
+
+GET http://127.0.0.1:55144/__tests/technique
+Reponse HTTP 404
+{"timestamp":"2026-11-30T17:19:11.288038Z","status":404,"error":"Not Found","message":"Not Found","path":"/__tests/technique"}
+
+Code integral des fichiers crees et modifies
+
+src/main/java/tn/pharmaflow/supplier_service/controller/OffreProduitController.java
+```java
+package tn.pharmaflow.supplier_service.controller;
+
+import java.net.URI;
+import java.security.Principal;
+import java.util.List;
+import java.util.UUID;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import tn.pharmaflow.supplier_service.dto.offre.DisponibiliteOffreResponseDTO;
+import tn.pharmaflow.supplier_service.dto.offre.OffreProduitRequestDTO;
+import tn.pharmaflow.supplier_service.dto.offre.OffreProduitResponseDTO;
+import tn.pharmaflow.supplier_service.dto.offre.OffreProduitUpdateDTO;
+import tn.pharmaflow.supplier_service.service.api.OffreProduitApiService;
+import tn.pharmaflow.supplier_service.web.IdentiteRequete;
+import tn.pharmaflow.supplier_service.web.VersionHttp;
+
+@RestController
+@RequestMapping("/api/offres")
+public class OffreProduitController {
+    private final OffreProduitApiService api;
+    private final IdentiteRequete identites;
+
+    public OffreProduitController(OffreProduitApiService api, IdentiteRequete identites) {
+        this.api = api;
+        this.identites = identites;
+    }
+
+    @GetMapping
+    public List<OffreProduitResponseDTO> lister(@RequestParam(defaultValue = "false") boolean actives) {
+        return api.lister(actives);
+    }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<OffreProduitResponseDTO> consulter(@PathVariable UUID id) {
+        var reponse = api.consulter(id);
+        return ResponseEntity.ok().eTag(reponse.etag()).body(reponse.contenu());
+    }
+
+    @GetMapping("/fournisseur/{fournisseurUserId}")
+    public List<OffreProduitResponseDTO> parFournisseur(@PathVariable UUID fournisseurUserId) {
+        return api.parFournisseur(fournisseurUserId);
+    }
+
+    @GetMapping("/medicament/{medicamentIdExterne}")
+    public List<OffreProduitResponseDTO> parMedicament(@PathVariable UUID medicamentIdExterne) {
+        return api.parMedicament(medicamentIdExterne);
+    }
+
+    @GetMapping("/{id}/disponibilite")
+    public DisponibiliteOffreResponseDTO disponibilite(@PathVariable UUID id,
+            @RequestParam(defaultValue = "1") @Positive int quantite) {
+        return api.disponibilite(id, quantite);
+    }
+
+    @PostMapping
+    public ResponseEntity<OffreProduitResponseDTO> creer(@Valid @RequestBody OffreProduitRequestDTO requete,
+            Principal principal) {
+        var reponse = api.creer(requete, identites.exiger(principal));
+        return ResponseEntity.created(URI.create("/api/offres/" + reponse.contenu().id()))
+                .eTag(reponse.etag()).body(reponse.contenu());
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<OffreProduitResponseDTO> modifier(@PathVariable UUID id,
+            @Valid @RequestBody OffreProduitUpdateDTO requete,
+            @RequestHeader("If-Match") String ifMatch, Principal principal) {
+        var reponse = api.modifier(id, identites.exiger(principal), VersionHttp.lire(ifMatch), requete);
+        return ResponseEntity.ok().eTag(reponse.etag()).body(reponse.contenu());
+    }
+
+    @PatchMapping("/{id}/activation")
+    public ResponseEntity<OffreProduitResponseDTO> activer(@PathVariable UUID id,
+            @RequestHeader("If-Match") String ifMatch, Principal principal) {
+        var reponse = api.activer(id, identites.exiger(principal), VersionHttp.lire(ifMatch));
+        return ResponseEntity.ok().eTag(reponse.etag()).body(reponse.contenu());
+    }
+
+    @PatchMapping("/{id}/desactivation")
+    public ResponseEntity<OffreProduitResponseDTO> desactiver(@PathVariable UUID id,
+            @RequestHeader("If-Match") String ifMatch, Principal principal) {
+        var reponse = api.desactiver(id, identites.exiger(principal), VersionHttp.lire(ifMatch));
+        return ResponseEntity.ok().eTag(reponse.etag()).body(reponse.contenu());
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> supprimer(@PathVariable UUID id,
+            @RequestHeader("If-Match") String ifMatch, Principal principal) {
+        api.supprimer(id, identites.exiger(principal), VersionHttp.lire(ifMatch));
+        return ResponseEntity.noContent().build();
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/controller/ReservationOffreController.java
+```java
+package tn.pharmaflow.supplier_service.controller;
+
+import java.net.URI;
+import java.security.Principal;
+import java.util.List;
+import java.util.UUID;
+
+import jakarta.validation.Valid;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import tn.pharmaflow.supplier_service.dto.reservation.ReservationOffreRequestDTO;
+import tn.pharmaflow.supplier_service.dto.reservation.ReservationOffreResponseDTO;
+import tn.pharmaflow.supplier_service.service.api.ReservationOffreApiService;
+import tn.pharmaflow.supplier_service.web.IdentiteRequete;
+
+@RestController
+@RequestMapping("/api/reservations")
+public class ReservationOffreController {
+    private final ReservationOffreApiService api;
+    private final IdentiteRequete identites;
+
+    public ReservationOffreController(ReservationOffreApiService api, IdentiteRequete identites) {
+        this.api = api;
+        this.identites = identites;
+    }
+
+    @GetMapping
+    public List<ReservationOffreResponseDTO> lister() {
+        return api.lister();
+    }
+
+    @GetMapping("/{id}")
+    public ReservationOffreResponseDTO consulter(@PathVariable UUID id) {
+        return api.consulter(id);
+    }
+
+    @GetMapping("/commande/{commandeIdExterne}")
+    public List<ReservationOffreResponseDTO> parCommande(@PathVariable UUID commandeIdExterne) {
+        return api.parCommande(commandeIdExterne);
+    }
+
+    @GetMapping("/offre/{offreId}")
+    public List<ReservationOffreResponseDTO> parOffre(@PathVariable UUID offreId) {
+        return api.parOffre(offreId);
+    }
+
+    @PostMapping
+    public ResponseEntity<ReservationOffreResponseDTO> creer(
+            @Valid @RequestBody ReservationOffreRequestDTO requete, Principal principal) {
+        identites.exiger(principal);
+        var reponse = api.creer(requete);
+        return ResponseEntity.created(URI.create("/api/reservations/" + reponse.id())).body(reponse);
+    }
+
+    @PostMapping("/{id}/confirmation")
+    public ReservationOffreResponseDTO confirmer(@PathVariable UUID id, Principal principal) {
+        identites.exiger(principal);
+        return api.confirmer(id);
+    }
+
+    @PostMapping("/{id}/liberation")
+    public ReservationOffreResponseDTO liberer(@PathVariable UUID id, Principal principal) {
+        identites.exiger(principal);
+        return api.liberer(id);
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/dto/erreur/ApiErrorDTO.java
+```java
+package tn.pharmaflow.supplier_service.dto.erreur;
+
+import java.time.Instant;
+
+public record ApiErrorDTO(Instant timestamp, int status, String error,
+        String message, String path) {
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/dto/offre/DisponibiliteOffreResponseDTO.java
+```java
+package tn.pharmaflow.supplier_service.dto.offre;
+
+import java.util.UUID;
+
+public record DisponibiliteOffreResponseDTO(UUID offreId, Boolean active,
+        Integer quantiteDisponible, int quantiteDemandee, boolean disponible) {
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/dto/offre/OffreProduitRequestDTO.java
+```java
+package tn.pharmaflow.supplier_service.dto.offre;
+
+import java.math.BigDecimal;
+import java.util.UUID;
+
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
+
+public record OffreProduitRequestDTO(
+        @NotNull UUID medicamentIdExterne,
+        @NotNull @Positive @Digits(integer = 15, fraction = 4) BigDecimal prixUnitaire,
+        @NotBlank @Pattern(regexp = "[A-Z]{3}") String devise,
+        @NotNull @PositiveOrZero Integer quantiteDisponible) {
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/dto/offre/OffreProduitResponseDTO.java
+```java
+package tn.pharmaflow.supplier_service.dto.offre;
+
+import java.math.BigDecimal;
+import java.util.UUID;
+
+public record OffreProduitResponseDTO(UUID id, UUID medicamentIdExterne,
+        UUID fournisseurUserId, BigDecimal prixUnitaire, String devise,
+        Integer quantiteDisponible, Boolean active) {
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/dto/offre/OffreProduitUpdateDTO.java
+```java
+package tn.pharmaflow.supplier_service.dto.offre;
+
+import java.math.BigDecimal;
+
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
+
+public record OffreProduitUpdateDTO(
+        @NotNull @Positive @Digits(integer = 15, fraction = 4) BigDecimal prixUnitaire,
+        @NotBlank @Pattern(regexp = "[A-Z]{3}") String devise,
+        @NotNull @PositiveOrZero Integer quantiteDisponible) {
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/dto/reservation/ReservationOffreRequestDTO.java
+```java
+package tn.pharmaflow.supplier_service.dto.reservation;
+
+import java.time.LocalDateTime;
+import java.util.UUID;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+
+public record ReservationOffreRequestDTO(@NotNull UUID offreId,
+        @NotNull UUID commandeIdExterne, @NotNull @Positive Integer quantite,
+        @NotBlank @Size(max = 128) String cleIdempotence,
+        @NotNull LocalDateTime expireLe) {
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/dto/reservation/ReservationOffreResponseDTO.java
+```java
+package tn.pharmaflow.supplier_service.dto.reservation;
+
+import java.time.LocalDateTime;
+import java.util.UUID;
+
+import tn.pharmaflow.supplier_service.enums.StatutReservation;
+
+public record ReservationOffreResponseDTO(UUID id, UUID offreId,
+        UUID commandeIdExterne, Integer quantite, StatutReservation statut,
+        String cleIdempotence, LocalDateTime expireLe) {
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/exception/GlobalExceptionHandler.java
+```java
+package tn.pharmaflow.supplier_service.exception;
+
+import java.time.Clock;
+import java.util.stream.Collectors;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.ServletRequestBindingException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.server.ResponseStatusException;
+import tn.pharmaflow.supplier_service.dto.erreur.ApiErrorDTO;
+
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+    private static final Logger LOGGER = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    private final Clock horloge;
+
+    public GlobalExceptionHandler(Clock horloge) {
+        this.horloge = horloge;
+    }
+
+    @ExceptionHandler(ResourceNotFoundException.class)
+    public ResponseEntity<ApiErrorDTO> introuvable(ResourceNotFoundException exception, HttpServletRequest requete) {
+        return repondre(HttpStatus.NOT_FOUND, exception.getMessage(), requete);
+    }
+
+    @ExceptionHandler(BusinessException.class)
+    public ResponseEntity<ApiErrorDTO> metier(BusinessException exception, HttpServletRequest requete) {
+        HttpStatus statut = switch (exception.getCode()) {
+            case "DONNEES_INVALIDES", "EXPIRATION_INVALIDE" -> HttpStatus.BAD_REQUEST;
+            case "ACCES_INTERDIT" -> HttpStatus.FORBIDDEN;
+            default -> HttpStatus.CONFLICT;
+        };
+        return repondre(statut, exception.getMessage(), requete);
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiErrorDTO> validation(MethodArgumentNotValidException exception, HttpServletRequest requete) {
+        String message = exception.getBindingResult().getFieldErrors().stream()
+                .map(erreur -> erreur.getField() + " : " + erreur.getDefaultMessage())
+                .sorted().collect(Collectors.joining("; "));
+        return repondre(HttpStatus.BAD_REQUEST, message, requete);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiErrorDTO> jsonInvalide(HttpServletRequest requete) {
+        return repondre(HttpStatus.BAD_REQUEST, "Corps JSON invalide ou champ non autorise.", requete);
+    }
+
+    @ExceptionHandler({ServletRequestBindingException.class, MethodArgumentTypeMismatchException.class,
+            HandlerMethodValidationException.class, ConstraintViolationException.class})
+    public ResponseEntity<ApiErrorDTO> parametresInvalides(HttpServletRequest requete) {
+        return repondre(HttpStatus.BAD_REQUEST, "Parametre, identifiant ou en-tete invalide ou manquant.", requete);
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ApiErrorDTO> http(ResponseStatusException exception, HttpServletRequest requete) {
+        HttpStatus statut = HttpStatus.valueOf(exception.getStatusCode().value());
+        return repondre(statut, exception.getReason() == null ? statut.getReasonPhrase() : exception.getReason(), requete);
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiErrorDTO> technique(Exception exception, HttpServletRequest requete) {
+        if (exception instanceof ErrorResponse erreur && erreur.getStatusCode().is4xxClientError()) {
+            HttpStatus statut = HttpStatus.valueOf(erreur.getStatusCode().value());
+            return ResponseEntity.status(statut).headers(erreur.getHeaders())
+                    .body(repondre(statut, statut.getReasonPhrase(), requete).getBody());
+        }
+        LOGGER.error("Erreur interne pour {}", requete.getRequestURI(), exception);
+        return repondre(HttpStatus.INTERNAL_SERVER_ERROR, "Une erreur technique interne est survenue.", requete);
+    }
+
+    private ResponseEntity<ApiErrorDTO> repondre(HttpStatus statut, String message, HttpServletRequest requete) {
+        return ResponseEntity.status(statut).body(new ApiErrorDTO(horloge.instant(), statut.value(),
+                statut.getReasonPhrase(), message, requete.getRequestURI()));
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/mapper/OffreProduitMapper.java
+```java
+package tn.pharmaflow.supplier_service.mapper;
+
+import java.util.UUID;
+
+import org.springframework.stereotype.Component;
+import tn.pharmaflow.supplier_service.dto.offre.OffreProduitRequestDTO;
+import tn.pharmaflow.supplier_service.dto.offre.OffreProduitResponseDTO;
+import tn.pharmaflow.supplier_service.entity.OffreProduit;
+
+@Component
+public class OffreProduitMapper {
+    public OffreProduit versEntite(OffreProduitRequestDTO requete, UUID fournisseurAuthentifie) {
+        return new OffreProduit(requete.medicamentIdExterne(), fournisseurAuthentifie,
+                requete.prixUnitaire(), requete.devise(), requete.quantiteDisponible());
+    }
+
+    public OffreProduitResponseDTO versResponse(OffreProduit offre) {
+        return new OffreProduitResponseDTO(offre.getId(), offre.getMedicamentIdExterne(),
+                offre.getFournisseurUserId(), offre.getPrixUnitaire().setScale(4),
+                offre.getDevise(), offre.getQuantiteDisponible(), offre.getActive());
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/mapper/ReservationOffreMapper.java
+```java
+package tn.pharmaflow.supplier_service.mapper;
+
+import org.springframework.stereotype.Component;
+import tn.pharmaflow.supplier_service.dto.reservation.ReservationOffreResponseDTO;
+import tn.pharmaflow.supplier_service.entity.ReservationOffre;
+
+@Component
+public class ReservationOffreMapper {
+    public ReservationOffreResponseDTO versResponse(ReservationOffre reservation) {
+        return new ReservationOffreResponseDTO(reservation.getId(), reservation.getOffre().getId(),
+                reservation.getCommandeIdExterne(), reservation.getQuantite(), reservation.getStatut(),
+                reservation.getCleIdempotence(), reservation.getExpireLe());
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/service/OffreProduitService.java
+```java
+package tn.pharmaflow.supplier_service.service;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+import jakarta.validation.Validator;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.exception.BusinessException;
+import tn.pharmaflow.supplier_service.exception.ConflitConcurrenceException;
+import tn.pharmaflow.supplier_service.exception.ResourceNotFoundException;
+import tn.pharmaflow.supplier_service.repository.OffreProduitRepository;
+import tn.pharmaflow.supplier_service.repository.ReservationOffreRepository;
+
+@Service
+@Transactional(readOnly = true)
+public class OffreProduitService {
+    private final OffreProduitRepository offres;
+    private final ReservationOffreRepository reservations;
+    private final Validator validator;
+
+    public OffreProduitService(OffreProduitRepository offres,
+            ReservationOffreRepository reservations, Validator validator) {
+        this.offres = offres;
+        this.reservations = reservations;
+        this.validator = validator;
+    }
+
+    @Transactional
+    public OffreProduit creerOffre(UUID medicamentIdExterne, UUID fournisseurUserId,
+            BigDecimal prixUnitaire, String devise, Integer quantiteDisponible) {
+        OffreProduit offre = new OffreProduit(medicamentIdExterne, fournisseurUserId,
+                prixUnitaire, devise, quantiteDisponible);
+        ValidationMetier.verifier(validator, offre);
+        return ConcurrenceMetier.executer(() -> offres.saveAndFlush(offre));
+    }
+
+    public OffreProduit consulterOffre(UUID id) {
+        ValidationMetier.requis(id, "id");
+        return offres.findById(id).orElseThrow(() -> new ResourceNotFoundException("Offre", id));
+    }
+
+    public List<OffreProduit> listerOffres() {
+        return offres.findAll();
+    }
+
+    public List<OffreProduit> listerOffresFournisseur(UUID fournisseurUserId) {
+        return offres.findByFournisseurUserId(ValidationMetier.requis(fournisseurUserId, "fournisseurUserId"));
+    }
+
+    public List<OffreProduit> listerOffresActives() {
+        return offres.findByActiveTrue();
+    }
+
+    public List<OffreProduit> rechercherParMedicament(UUID medicamentIdExterne) {
+        return offres.findByMedicamentIdExterne(ValidationMetier.requis(medicamentIdExterne, "medicamentIdExterne"));
+    }
+
+    public boolean estDisponible(UUID id, Integer quantiteDemandee) {
+        if (quantiteDemandee == null || quantiteDemandee <= 0) {
+            throw new BusinessException("DONNEES_INVALIDES", "La quantite demandee doit etre strictement positive.");
+        }
+        OffreProduit offre = consulterOffre(id);
+        return Boolean.TRUE.equals(offre.getActive()) && offre.getQuantiteDisponible() >= quantiteDemandee;
+    }
+
+    @Transactional
+    public OffreProduit modifierPrix(UUID id, UUID fournisseurUserId, Long version, BigDecimal prix) {
+        return modifier(id, fournisseurUserId, version, offre -> offre.setPrixUnitaire(prix));
+    }
+
+    @Transactional
+    public OffreProduit modifierDevise(UUID id, UUID fournisseurUserId, Long version, String devise) {
+        return modifier(id, fournisseurUserId, version, offre -> {
+            if (!Objects.equals(offre.getDevise(), devise) && reservations.existsByOffre_Id(id)) {
+                throw new BusinessException("DEVISE_FIGEE", "La devise est figee apres la premiere reservation.");
+            }
+            offre.setDevise(devise);
+        });
+    }
+
+    @Transactional
+    public OffreProduit modifierQuantiteDisponible(UUID id, UUID fournisseurUserId, Long version, Integer quantite) {
+        return modifier(id, fournisseurUserId, version, offre -> offre.setQuantiteDisponible(quantite));
+    }
+
+    @Transactional
+    public OffreProduit activerOffre(UUID id, UUID fournisseurUserId, Long version) {
+        return modifier(id, fournisseurUserId, version, offre -> offre.setActive(true));
+    }
+
+    @Transactional
+    public OffreProduit desactiverOffre(UUID id, UUID fournisseurUserId, Long version) {
+        return modifier(id, fournisseurUserId, version, offre -> offre.setActive(false));
+    }
+
+    @Transactional
+    public void supprimerOffre(UUID id, UUID fournisseurUserId, Long version) {
+        OffreProduit offre = offreModifiable(id, fournisseurUserId, version);
+        if (reservations.existsByOffre_Id(id)) {
+            throw new BusinessException("HISTORIQUE_RESERVATIONS", "Desactiver cette offre pour conserver ses reservations.");
+        }
+        try {
+            ConcurrenceMetier.executer(() -> {
+                offres.delete(offre);
+                offres.flush();
+                return null;
+            });
+        } catch (DataIntegrityViolationException exception) {
+            throw new BusinessException("HISTORIQUE_RESERVATIONS", "Une reservation empeche la suppression.", exception);
+        }
+    }
+
+    private OffreProduit modifier(UUID id, UUID fournisseurUserId, Long version, Consumer<OffreProduit> changement) {
+        OffreProduit offre = offreModifiable(id, fournisseurUserId, version);
+        changement.accept(offre);
+        ValidationMetier.verifier(validator, offre);
+        return ConcurrenceMetier.executer(() -> offres.saveAndFlush(offre));
+    }
+
+    private OffreProduit offreModifiable(UUID id, UUID fournisseurUserId, Long version) {
+        ValidationMetier.requis(fournisseurUserId, "fournisseurUserId");
+        ValidationMetier.requis(version, "version");
+        OffreProduit offre = consulterOffre(id);
+        if (!offre.getFournisseurUserId().equals(fournisseurUserId)) {
+            throw new BusinessException("ACCES_INTERDIT", "Cette offre appartient a un autre fournisseur.");
+        }
+        if (!offre.getVersion().equals(version)) {
+            throw new ConflitConcurrenceException();
+        }
+        return offre;
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/service/api/OffreProduitApiService.java
+```java
+package tn.pharmaflow.supplier_service.service.api;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tn.pharmaflow.supplier_service.dto.offre.DisponibiliteOffreResponseDTO;
+import tn.pharmaflow.supplier_service.dto.offre.OffreProduitRequestDTO;
+import tn.pharmaflow.supplier_service.dto.offre.OffreProduitResponseDTO;
+import tn.pharmaflow.supplier_service.dto.offre.OffreProduitUpdateDTO;
+import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.mapper.OffreProduitMapper;
+import tn.pharmaflow.supplier_service.service.OffreProduitService;
+import tn.pharmaflow.supplier_service.web.VersionHttp;
+
+@Service
+@Transactional(readOnly = true)
+public class OffreProduitApiService {
+    private final OffreProduitService metier;
+    private final OffreProduitMapper mapper;
+
+    public OffreProduitApiService(OffreProduitService metier, OffreProduitMapper mapper) {
+        this.metier = metier;
+        this.mapper = mapper;
+    }
+
+    public record ReponseOffre(OffreProduitResponseDTO contenu, String etag) {
+    }
+
+    public ReponseOffre consulter(UUID id) {
+        return reponse(metier.consulterOffre(id));
+    }
+
+    public List<OffreProduitResponseDTO> lister(boolean actives) {
+        return (actives ? metier.listerOffresActives() : metier.listerOffres())
+                .stream().map(mapper::versResponse).toList();
+    }
+
+    public List<OffreProduitResponseDTO> parFournisseur(UUID id) {
+        return metier.listerOffresFournisseur(id).stream().map(mapper::versResponse).toList();
+    }
+
+    public List<OffreProduitResponseDTO> parMedicament(UUID id) {
+        return metier.rechercherParMedicament(id).stream().map(mapper::versResponse).toList();
+    }
+
+    public DisponibiliteOffreResponseDTO disponibilite(UUID id, int quantite) {
+        OffreProduit offre = metier.consulterOffre(id);
+        return new DisponibiliteOffreResponseDTO(id, offre.getActive(), offre.getQuantiteDisponible(),
+                quantite, metier.estDisponible(id, quantite));
+    }
+
+    @Transactional
+    public ReponseOffre creer(OffreProduitRequestDTO requete, UUID fournisseurAuthentifie) {
+        OffreProduit donnees = mapper.versEntite(requete, fournisseurAuthentifie);
+        return reponse(metier.creerOffre(donnees.getMedicamentIdExterne(), donnees.getFournisseurUserId(),
+                donnees.getPrixUnitaire(), donnees.getDevise(), donnees.getQuantiteDisponible()));
+    }
+
+    @Transactional
+    public ReponseOffre modifier(UUID id, UUID fournisseurAuthentifie, long version, OffreProduitUpdateDTO requete) {
+        VersionHttp.verifier(metier.consulterOffre(id).getVersion(), version);
+        OffreProduit offre = metier.modifierPrix(id, fournisseurAuthentifie, version, requete.prixUnitaire());
+        offre = metier.modifierDevise(id, fournisseurAuthentifie, offre.getVersion(), requete.devise());
+        offre = metier.modifierQuantiteDisponible(id, fournisseurAuthentifie, offre.getVersion(), requete.quantiteDisponible());
+        return reponse(offre);
+    }
+
+    @Transactional
+    public ReponseOffre activer(UUID id, UUID fournisseurAuthentifie, long version) {
+        VersionHttp.verifier(metier.consulterOffre(id).getVersion(), version);
+        return reponse(metier.activerOffre(id, fournisseurAuthentifie, version));
+    }
+
+    @Transactional
+    public ReponseOffre desactiver(UUID id, UUID fournisseurAuthentifie, long version) {
+        VersionHttp.verifier(metier.consulterOffre(id).getVersion(), version);
+        return reponse(metier.desactiverOffre(id, fournisseurAuthentifie, version));
+    }
+
+    @Transactional
+    public void supprimer(UUID id, UUID fournisseurAuthentifie, long version) {
+        VersionHttp.verifier(metier.consulterOffre(id).getVersion(), version);
+        metier.supprimerOffre(id, fournisseurAuthentifie, version);
+    }
+
+    private ReponseOffre reponse(OffreProduit offre) {
+        return new ReponseOffre(mapper.versResponse(offre), VersionHttp.etag(offre.getVersion()));
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/service/api/ReservationOffreApiService.java
+```java
+package tn.pharmaflow.supplier_service.service.api;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tn.pharmaflow.supplier_service.dto.reservation.ReservationOffreRequestDTO;
+import tn.pharmaflow.supplier_service.dto.reservation.ReservationOffreResponseDTO;
+import tn.pharmaflow.supplier_service.mapper.ReservationOffreMapper;
+import tn.pharmaflow.supplier_service.service.ReservationOffreService;
+
+@Service
+@Transactional(readOnly = true)
+public class ReservationOffreApiService {
+    private final ReservationOffreService metier;
+    private final ReservationOffreMapper mapper;
+
+    public ReservationOffreApiService(ReservationOffreService metier, ReservationOffreMapper mapper) {
+        this.metier = metier;
+        this.mapper = mapper;
+    }
+
+    public List<ReservationOffreResponseDTO> lister() {
+        return metier.listerReservations().stream().map(mapper::versResponse).toList();
+    }
+
+    public ReservationOffreResponseDTO consulter(UUID id) {
+        return mapper.versResponse(metier.consulterReservation(id));
+    }
+
+    public List<ReservationOffreResponseDTO> parCommande(UUID id) {
+        return metier.rechercherParCommande(id).stream().map(mapper::versResponse).toList();
+    }
+
+    public List<ReservationOffreResponseDTO> parOffre(UUID id) {
+        return metier.rechercherParOffre(id).stream().map(mapper::versResponse).toList();
+    }
+
+    @Transactional
+    public ReservationOffreResponseDTO creer(ReservationOffreRequestDTO requete) {
+        return mapper.versResponse(metier.creerReservation(requete.offreId(), requete.commandeIdExterne(),
+                requete.quantite(), requete.cleIdempotence(), requete.expireLe()));
+    }
+
+    @Transactional
+    public ReservationOffreResponseDTO confirmer(UUID id) {
+        return mapper.versResponse(metier.confirmerReservation(id));
+    }
+
+    @Transactional
+    public ReservationOffreResponseDTO liberer(UUID id) {
+        return mapper.versResponse(metier.libererReservation(id));
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/web/IdentiteRequete.java
+```java
+package tn.pharmaflow.supplier_service.web;
+
+import java.security.Principal;
+import java.util.UUID;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
+
+@Component
+public class IdentiteRequete {
+    public UUID exiger(Principal principal) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                    "Un principal authentifie fourni par le serveur est requis; Keycloak reste a integrer.");
+        }
+        try {
+            return UUID.fromString(principal.getName());
+        } catch (IllegalArgumentException | NullPointerException exception) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Identifiant du principal invalide.");
+        }
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/web/VersionHttp.java
+```java
+package tn.pharmaflow.supplier_service.web;
+
+import java.util.regex.Pattern;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+public final class VersionHttp {
+    private static final Pattern ETAG = Pattern.compile("\"(0|[1-9][0-9]*)\"");
+
+    private VersionHttp() {
+    }
+
+    public static long lire(String ifMatch) {
+        var matcher = ETAG.matcher(ifMatch == null ? "" : ifMatch.trim());
+        if (!matcher.matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "If-Match doit contenir un seul ETag fort retourne par l'API.");
+        }
+        try {
+            return Long.parseLong(matcher.group(1));
+        } catch (NumberFormatException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ETag invalide.");
+        }
+    }
+
+    public static void verifier(Long courante, long attendue) {
+        if (courante == null || courante.longValue() != attendue) {
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
+                    "L'ETag est depasse; relire l'offre avant de la modifier.");
+        }
+    }
+
+    public static String etag(Long version) {
+        return "\"" + version + "\"";
+    }
+}
+
+```
+
+src/main/resources/application.properties
+```properties
+spring.application.name=supplier-service
+
+# Optional local values; real environment variables take precedence.
+spring.config.import=optional:file:.env[.properties]
+
+# Connection values are supplied by the environment or the local .env file.
+spring.datasource.url=${DB_URL:jdbc:mysql://localhost:3306/supplier_db}
+spring.datasource.username=${DB_USERNAME:supplier_app}
+spring.datasource.password=${DB_PASSWORD:}
+
+# Schema changes are enabled only by the dev profile.
+spring.jpa.hibernate.ddl-auto=validate
+spring.jpa.open-in-view=false
+spring.jpa.show-sql=false
+spring.jpa.properties.hibernate.jdbc.time_zone=UTC
+spring.sql.init.mode=never
+
+# Do not log bound parameter values, including in development.
+logging.level.org.hibernate.orm.jdbc.bind=OFF
+
+# Reject fields not declared in request DTOs, including id and version.
+spring.jackson.deserialization.fail-on-unknown-properties=true
+spring.jackson.deserialization.accept-float-as-int=false
+
+```
+
+src/test/java/tn/pharmaflow/supplier_service/controller/RestControllersTests.java
+```java
+package tn.pharmaflow.supplier_service.controller;
+
+import java.math.BigDecimal;
+import java.security.Principal;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+import tn.pharmaflow.supplier_service.dto.offre.OffreProduitRequestDTO;
+import tn.pharmaflow.supplier_service.dto.offre.OffreProduitUpdateDTO;
+import tn.pharmaflow.supplier_service.dto.reservation.ReservationOffreRequestDTO;
+import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.entity.ReservationOffre;
+import tn.pharmaflow.supplier_service.repository.OffreProduitRepository;
+import tn.pharmaflow.supplier_service.repository.ReservationOffreRepository;
+import tn.pharmaflow.supplier_service.service.OffreProduitService;
+import tn.pharmaflow.supplier_service.service.ReservationOffreService;
+
+import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("dev")
+class RestControllersTests {
+    @Autowired private MockMvc mvc;
+    @Autowired private JsonMapper json;
+    @Autowired private OffreProduitService offres;
+    @Autowired private ReservationOffreService reservations;
+    @Autowired private OffreProduitRepository offreRepository;
+    @Autowired private ReservationOffreRepository reservationRepository;
+    @Autowired private PlatformTransactionManager transactions;
+    @Autowired private Clock horloge;
+
+    private final UUID fournisseur = UUID.randomUUID();
+    private final Principal principal = () -> fournisseur.toString();
+    private final Set<UUID> fournisseursCrees = new HashSet<>(Set.of(fournisseur));
+
+    @AfterEach
+    void nettoyerLesFixturesDuTest() {
+        new TransactionTemplate(transactions).executeWithoutResult(statut -> {
+            for (UUID proprietaire : fournisseursCrees) {
+                for (OffreProduit offre : offreRepository.findByFournisseurUserId(proprietaire)) {
+                    reservationRepository.deleteAll(reservationRepository.findByOffre_Id(offre.getId()));
+                    reservationRepository.flush();
+                    offreRepository.delete(offre);
+                    offreRepository.flush();
+                }
+            }
+        });
+    }
+
+    @Test
+    void creeUneOffreAvecLocationEtEtagSansChampsJpa() throws Exception {
+        MvcResult resultat = mvc.perform(post("/api/offres").principal(principal)
+                .contentType(MediaType.APPLICATION_JSON).content(corpsCreation(100)))
+                .andExpect(status().isCreated()).andExpect(header().string(HttpHeaders.ETAG, "\"0\""))
+                .andExpect(jsonPath("$.fournisseurUserId").value(fournisseur.toString()))
+                .andExpect(jsonPath("$.active").value(true)).andExpect(jsonPath("$.quantiteDisponible").value(100))
+                .andExpect(jsonPath("$.id").isString()).andExpect(jsonPath("$.version").doesNotExist())
+                .andExpect(jsonPath("$.reservations").doesNotExist()).andReturn();
+        assertEquals("/api/offres/" + identifiant(resultat), resultat.getResponse().getHeader(HttpHeaders.LOCATION));
+    }
+
+    @Test
+    void consulteUneOffreSansSerialiserLesEntites() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        mvc.perform(get("/api/offres/{id}", offre.getId())).andExpect(status().isOk())
+                .andExpect(header().exists(HttpHeaders.ETAG)).andExpect(jsonPath("$.id").value(offre.getId().toString()))
+                .andExpect(jsonPath("$.prixUnitaire").value(12.5)).andExpect(jsonPath("$.version").doesNotExist())
+                .andExpect(jsonPath("$.reservations").doesNotExist());
+    }
+
+    @Test
+    void listeEtFiltreParFournisseurMedicamentEtActivite() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        mvc.perform(get("/api/offres")).andExpect(status().isOk()).andExpect(jsonPath("$[*].id", hasItem(offre.getId().toString())));
+        mvc.perform(get("/api/offres/fournisseur/{id}", fournisseur)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(offre.getId().toString()));
+        mvc.perform(get("/api/offres/medicament/{id}", offre.getMedicamentIdExterne())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(offre.getId().toString()));
+        offres.desactiverOffre(offre.getId(), fournisseur, offre.getVersion());
+        mvc.perform(get("/api/offres").param("actives", "true")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", not(hasItem(offre.getId().toString()))));
+    }
+
+    @Test
+    void consulteLaDisponibiliteSansReserver() throws Exception {
+        OffreProduit offre = nouvelleOffre(20);
+        mvc.perform(get("/api/offres/{id}/disponibilite", offre.getId()).param("quantite", "20"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.disponible").value(true))
+                .andExpect(jsonPath("$.quantiteDisponible").value(20));
+        mvc.perform(get("/api/offres/{id}/disponibilite", offre.getId()).param("quantite", "21"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.disponible").value(false));
+        assertEquals(20, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void modifieUneOffreAvecIfMatch() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        String ancienne = etag(offre.getId());
+        MvcResult resultat = mvc.perform(put("/api/offres/{id}", offre.getId()).principal(principal)
+                .header(HttpHeaders.IF_MATCH, ancienne).contentType(MediaType.APPLICATION_JSON)
+                .content(corpsModification("15.2500", "TND", 40)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.prixUnitaire").value(15.25))
+                .andExpect(jsonPath("$.devise").value("TND")).andExpect(jsonPath("$.quantiteDisponible").value(40))
+                .andExpect(jsonPath("$.version").doesNotExist()).andReturn();
+        assertNotEquals(ancienne, resultat.getResponse().getHeader(HttpHeaders.ETAG));
+    }
+
+    @Test
+    void unPutRefuseNeModifiePasPartiellementLePrix() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        reserver(offre, 20);
+        String ancienne = etag(offre.getId());
+        mvc.perform(put("/api/offres/{id}", offre.getId()).principal(principal)
+                .header(HttpHeaders.IF_MATCH, ancienne).contentType(MediaType.APPLICATION_JSON)
+                .content(corpsModification("99.0000", "TND", 60))).andExpect(status().isConflict());
+        assertEquals(0, new BigDecimal("12.5000").compareTo(offres.consulterOffre(offre.getId()).getPrixUnitaire()));
+        assertEquals(80, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+        assertEquals(ancienne, etag(offre.getId()));
+    }
+
+    @Test
+    void desactivePuisReactiveUneOffre() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        mvc.perform(patch("/api/offres/{id}/desactivation", offre.getId()).principal(principal)
+                .header(HttpHeaders.IF_MATCH, etag(offre.getId()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(false));
+        mvc.perform(get("/api/offres/{id}/disponibilite", offre.getId())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.disponible").value(false));
+        mvc.perform(patch("/api/offres/{id}/activation", offre.getId()).principal(principal)
+                .header(HttpHeaders.IF_MATCH, etag(offre.getId()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(true));
+    }
+
+    @Test
+    void supprimeUneOffreSansHistorique() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        mvc.perform(delete("/api/offres/{id}", offre.getId()).principal(principal)
+                .header(HttpHeaders.IF_MATCH, etag(offre.getId()))).andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+        mvc.perform(get("/api/offres/{id}", offre.getId())).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void refuseLaSuppressionAvecHistorique() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre reservation = reserver(offre, 20);
+        mvc.perform(delete("/api/offres/{id}", offre.getId()).principal(principal)
+                .header(HttpHeaders.IF_MATCH, etag(offre.getId()))).andExpect(status().isConflict());
+        assertTrue(reservationRepository.existsById(reservation.getId()));
+    }
+
+    @Test
+    void retourneDesErreurs404Structurees() throws Exception {
+        UUID absent = UUID.randomUUID();
+        for (String chemin : List.of("/api/offres/" + absent, "/api/reservations/" + absent,
+                "/api/reservations/offre/" + absent)) {
+            mvc.perform(get(chemin)).andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.timestamp").exists()).andExpect(jsonPath("$.status").value(404))
+                    .andExpect(jsonPath("$.error").value("Not Found")).andExpect(jsonPath("$.path").value(chemin))
+                    .andExpect(jsonPath("$.message").isString()).andExpect(jsonPath("$.trace").doesNotExist());
+        }
+    }
+
+    @Test
+    void valideLesDonneesDeCreation() throws Exception {
+        String invalide = json.writeValueAsString(Map.of("medicamentIdExterne", UUID.randomUUID(),
+                "prixUnitaire", 0, "devise", "eur", "quantiteDisponible", -1));
+        mvc.perform(post("/api/offres").principal(principal).contentType(MediaType.APPLICATION_JSON).content(invalide))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("prixUnitaire")))
+                .andExpect(jsonPath("$.message", containsString("devise")))
+                .andExpect(jsonPath("$.message", containsString("quantiteDisponible")));
+        mvc.perform(post("/api/offres").principal(principal).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        assertTrue(offreRepository.findByFournisseurUserId(fournisseur).isEmpty());
+    }
+
+    @Test
+    void refuseIdVersionEtProprietaireDansLeJson() throws Exception {
+        for (String champ : List.of("id", "version", "fournisseurUserId")) {
+            var corps = new java.util.LinkedHashMap<String, Object>();
+            corps.put("medicamentIdExterne", UUID.randomUUID());
+            corps.put("prixUnitaire", 12);
+            corps.put("devise", "EUR");
+            corps.put("quantiteDisponible", 100);
+            corps.put(champ, champ.equals("version") ? 999 : UUID.randomUUID().toString());
+            mvc.perform(post("/api/offres").principal(principal).contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsString(corps))).andExpect(status().isBadRequest());
+        }
+        assertTrue(offreRepository.findByFournisseurUserId(fournisseur).isEmpty());
+    }
+
+    @Test
+    void refuseJsonMalformeUuidInvalideEtQuantiteDecimale() throws Exception {
+        mvc.perform(post("/api/offres").principal(principal).contentType(MediaType.APPLICATION_JSON).content("{"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/offres/pas-un-uuid")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/offres").principal(principal).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"medicamentIdExterne\":\"" + UUID.randomUUID()
+                        + "\",\"prixUnitaire\":1,\"devise\":\"EUR\",\"quantiteDisponible\":2.5}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void exigeIfMatchEtRefuseUnEtagDepasse() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        String ancien = etag(offre.getId());
+        mvc.perform(put("/api/offres/{id}", offre.getId()).principal(principal).contentType(MediaType.APPLICATION_JSON)
+                .content(corpsModification("15", "EUR", 100))).andExpect(status().isBadRequest());
+        mvc.perform(patch("/api/offres/{id}/desactivation", offre.getId()).principal(principal)
+                .header(HttpHeaders.IF_MATCH, "W/\"0\"")).andExpect(status().isBadRequest());
+        mvc.perform(patch("/api/offres/{id}/desactivation", offre.getId()).principal(principal)
+                .header(HttpHeaders.IF_MATCH, ancien)).andExpect(status().isOk());
+        mvc.perform(patch("/api/offres/{id}/activation", offre.getId()).principal(principal)
+                .header(HttpHeaders.IF_MATCH, ancien)).andExpect(status().isPreconditionFailed())
+                .andExpect(jsonPath("$.status").value(412));
+        assertFalse(offres.consulterOffre(offre.getId()).getActive());
+    }
+
+    @Test
+    void unUuidDansUnEnTeteNeCreePasUneIdentite() throws Exception {
+        mvc.perform(post("/api/offres").header("X-Fournisseur-Id", fournisseur.toString())
+                .contentType(MediaType.APPLICATION_JSON).content(corpsCreation(100)))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.status").value(401));
+        mvc.perform(post("/api/offres").principal(() -> "identite-invalide")
+                .contentType(MediaType.APPLICATION_JSON).content(corpsCreation(100)))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void refuseLaModificationParUnAutrePrincipal() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        mvc.perform(put("/api/offres/{id}", offre.getId()).principal(() -> UUID.randomUUID().toString())
+                .header(HttpHeaders.IF_MATCH, etag(offre.getId())).contentType(MediaType.APPLICATION_JSON)
+                .content(corpsModification("99", "EUR", 1))).andExpect(status().isForbidden());
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void creeUneReservationAvecReponsePlate() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        MvcResult resultat = mvc.perform(post("/api/reservations").principal(principal)
+                .contentType(MediaType.APPLICATION_JSON).content(corpsReservation(offre, 20)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.offreId").value(offre.getId().toString()))
+                .andExpect(jsonPath("$.quantite").value(20)).andExpect(jsonPath("$.statut").value("ACTIVE"))
+                .andExpect(jsonPath("$.offre").doesNotExist()).andExpect(jsonPath("$.version").doesNotExist()).andReturn();
+        assertEquals("/api/reservations/" + identifiant(resultat), resultat.getResponse().getHeader(HttpHeaders.LOCATION));
+        assertEquals(80, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void confirmeEtRefuseLaLiberationConfirmee() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre reservation = reserver(offre, 20);
+        for (int repetition = 0; repetition < 2; repetition++) {
+            mvc.perform(post("/api/reservations/{id}/confirmation", reservation.getId()).principal(principal))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.statut").value("CONFIRMEE"));
+        }
+        mvc.perform(post("/api/reservations/{id}/liberation", reservation.getId()).principal(principal))
+                .andExpect(status().isConflict());
+        assertEquals(80, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void libereDeuxFoisSansDoublerLeStock() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre reservation = reserver(offre, 20);
+        for (int repetition = 0; repetition < 2; repetition++) {
+            mvc.perform(post("/api/reservations/{id}/liberation", reservation.getId()).principal(principal))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.statut").value("LIBEREE"));
+        }
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void rejoueUneCreationIdempotenteEtRefuseUnAutreContenu() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffreRequestDTO requete = requeteReservation(offre, 20);
+        MvcResult premiere = mvc.perform(post("/api/reservations").principal(principal)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(requete)))
+                .andExpect(status().isCreated()).andReturn();
+        mvc.perform(post("/api/reservations").principal(principal).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(requete))).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(identifiant(premiere).toString()));
+        ReservationOffreRequestDTO autre = new ReservationOffreRequestDTO(offre.getId(), requete.commandeIdExterne(),
+                30, requete.cleIdempotence(), requete.expireLe());
+        mvc.perform(post("/api/reservations").principal(principal).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(autre))).andExpect(status().isConflict());
+        assertEquals(80, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+        assertEquals(1, reservationRepository.findByOffre_Id(offre.getId()).size());
+    }
+
+    @Test
+    void traduitLesErreursMetierDeReservation() throws Exception {
+        OffreProduit offre = nouvelleOffre(10);
+        mvc.perform(post("/api/reservations").principal(principal).contentType(MediaType.APPLICATION_JSON)
+                .content(corpsReservation(offre, 20))).andExpect(status().isConflict());
+        mvc.perform(post("/api/reservations").principal(principal).contentType(MediaType.APPLICATION_JSON)
+                .content(corpsReservation(offre, 0))).andExpect(status().isBadRequest());
+        offres.desactiverOffre(offre.getId(), fournisseur, offre.getVersion());
+        mvc.perform(post("/api/reservations").principal(principal).contentType(MediaType.APPLICATION_JSON)
+                .content(corpsReservation(offre, 1))).andExpect(status().isConflict());
+        assertEquals(10, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void consulteEtRechercheLesReservationsSansBoucleJson() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre reservation = reserver(offre, 20);
+        mvc.perform(get("/api/reservations/{id}", reservation.getId())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(reservation.getId().toString()))
+                .andExpect(jsonPath("$.offreId").value(offre.getId().toString()))
+                .andExpect(jsonPath("$.offre").doesNotExist()).andExpect(jsonPath("$.version").doesNotExist());
+        for (String chemin : List.of("/api/reservations", "/api/reservations/offre/" + offre.getId(),
+                "/api/reservations/commande/" + reservation.getCommandeIdExterne())) {
+            mvc.perform(get(chemin)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$[*].id", hasItem(reservation.getId().toString())));
+        }
+    }
+
+    @Test
+    void exigeUnPrincipalPourLesEcrituresDeReservation() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre reservation = reserver(offre, 20);
+        mvc.perform(post("/api/reservations").contentType(MediaType.APPLICATION_JSON)
+                .content(corpsReservation(offre, 1))).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/reservations/{id}/confirmation", reservation.getId())).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/reservations/{id}/liberation", reservation.getId())).andExpect(status().isUnauthorized());
+        assertEquals(80, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void refuseLeStatutEtLaVersionDansLaCreationDeReservation() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        String corps = corpsReservation(offre, 20);
+        for (String addition : List.of("\"statut\":\"CONFIRMEE\"", "\"version\":10", "\"id\":\"" + UUID.randomUUID() + "\"")) {
+            mvc.perform(post("/api/reservations").principal(principal).contentType(MediaType.APPLICATION_JSON)
+                    .content(corps.substring(0, corps.length() - 1) + "," + addition + "}"))
+                    .andExpect(status().isBadRequest());
+        }
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void valideQuantiteDisponibiliteEtConserveLesErreursHttpStandards() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        mvc.perform(get("/api/offres/{id}/disponibilite", offre.getId()).param("quantite", "0"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/route-inconnue")).andExpect(status().isNotFound()).andExpect(jsonPath("$.status").value(404));
+        mvc.perform(delete("/api/reservations/{id}", UUID.randomUUID())).andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.status").value(405)).andExpect(header().string(HttpHeaders.ALLOW, containsString("GET")));
+    }
+
+    private OffreProduit nouvelleOffre(int stock) {
+        return offres.creerOffre(UUID.randomUUID(), fournisseur, new BigDecimal("12.5000"), "EUR", stock);
+    }
+
+    private ReservationOffre reserver(OffreProduit offre, int quantite) {
+        var requete = requeteReservation(offre, quantite);
+        return reservations.creerReservation(requete.offreId(), requete.commandeIdExterne(),
+                requete.quantite(), requete.cleIdempotence(), requete.expireLe());
+    }
+
+    private ReservationOffreRequestDTO requeteReservation(OffreProduit offre, int quantite) {
+        return new ReservationOffreRequestDTO(offre.getId(), UUID.randomUUID(), quantite,
+                UUID.randomUUID().toString(), LocalDateTime.now(horloge).plusHours(1));
+    }
+
+    private String corpsReservation(OffreProduit offre, int quantite) throws Exception {
+        return json.writeValueAsString(requeteReservation(offre, quantite));
+    }
+
+    private String corpsCreation(int stock) throws Exception {
+        return json.writeValueAsString(new OffreProduitRequestDTO(UUID.randomUUID(), new BigDecimal("12.5000"), "EUR", stock));
+    }
+
+    private String corpsModification(String prix, String devise, int stock) throws Exception {
+        return json.writeValueAsString(new OffreProduitUpdateDTO(new BigDecimal(prix), devise, stock));
+    }
+
+    private String etag(UUID id) throws Exception {
+        return mvc.perform(get("/api/offres/{id}", id)).andExpect(status().isOk())
+                .andReturn().getResponse().getHeader(HttpHeaders.ETAG);
+    }
+
+    private UUID identifiant(MvcResult resultat) throws Exception {
+        return UUID.fromString(json.readTree(resultat.getResponse().getContentAsString()).get("id").stringValue());
+    }
+}
+
+```
+
+src/test/java/tn/pharmaflow/supplier_service/exception/GlobalExceptionHandlerTests.java
+```java
+package tn.pharmaflow.supplier_service.exception;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.TestComponent;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+class GlobalExceptionHandlerTests {
+    private MockMvc mvc;
+
+    @BeforeEach
+    void configurerMvc() {
+        Clock horloge = Clock.fixed(Instant.parse("2026-11-30T12:00:00Z"), ZoneOffset.UTC);
+        mvc = MockMvcBuilders.standaloneSetup(new ControleurTest())
+                .setControllerAdvice(new GlobalExceptionHandler(horloge)).build();
+    }
+
+    @Test
+    void masqueLesDetailsTechniquesDansLeJson500() throws Exception {
+        mvc.perform(get("/__tests/technique")).andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.status").value(500)).andExpect(jsonPath("$.error").value("Internal Server Error"))
+                .andExpect(jsonPath("$.message").value("Une erreur technique interne est survenue."))
+                .andExpect(jsonPath("$.path").value("/__tests/technique"))
+                .andExpect(jsonPath("$.timestamp").exists()).andExpect(jsonPath("$.trace").doesNotExist())
+                .andExpect(jsonPath("$.exception").doesNotExist());
+    }
+
+    @Test
+    void traduitUnConflitOptimisteEn409() throws Exception {
+        mvc.perform(get("/__tests/conflit")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409)).andExpect(jsonPath("$.path").value("/__tests/conflit"));
+    }
+
+    @RestController
+    @TestComponent
+    static class ControleurTest {
+        @GetMapping("/__tests/technique")
+        public String erreurTechnique() {
+            throw new IllegalStateException("Information technique confidentielle a ne pas retourner");
+        }
+
+        @GetMapping("/__tests/conflit")
+        public String conflit() {
+            throw new ConflitConcurrenceException();
+        }
+    }
+}
+
+```

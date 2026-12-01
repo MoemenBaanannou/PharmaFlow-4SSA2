@@ -1,0 +1,164 @@
+CONTRATS A PARTAGER — SUPPLIER SERVICE — PHASE 12
+Date : 1 decembre 2026
+
+STATUTS
+Le contrat REST local Supplier est implemente et decrit dans /openapi.json.
+Les contrats Inventory et evenements ci-dessous sont PROVISOIRES, A VALIDER.
+Producer, consumer, Outbox/Inbox et configuration RabbitMQ existent cote Supplier.
+Le transport est desactive par defaut; aucun broker reel n'est disponible ici.
+Aucun echange reel avec Order/Emergency/Notification n'est annonce.
+Clients Eureka/Config et LoadBalancer sont prepares cote Supplier, sans serveur
+commun cree. Supplier valide les JWT; voir INTEGRATION_KEYCLOAK.txt pour les droits
+proposes et le contrat d'identite a confirmer. Aucun serveur Keycloak cree. Aucun autre membre
+n'a ete contacte automatiquement, aucun autre microservice n'a ete modifie.
+
+1. SUPPLIER -> INVENTORY : VERIFICATION D'UN MEDICAMENT
+Reference : CONTRAT_INVENTORY_PROVISOIRE.txt (conserve).
+Proposition configuree : GET {INVENTORY_URL}{INVENTORY_MEDICAMENTS_PATH}/{id}
+Prefixe par defaut : /api/medicaments. Ce n'est PAS une API Inventory confirmee.
+Accept: application/json; id UUID externe du referentiel.
+200 attendu : un objet avec id identique a celui demande; autres champs ignores.
+404 metier attendu : code=MEDICAMENT_INTROUVABLE, id=UUID demande.
+Un 404 de route/HTML n'est pas une preuve d'absence : Supplier le traduit en 502.
+Connexion refusee/timeout/erreur serveur -> 503; 400/401/403 distants -> 502.
+Timeouts configurables (1000 ms connexion, 2000 ms lecture), aucun retry automatique.
+Appels a la creation et a la reactivation d'offre, hors transaction MySQL.
+Les lectures et reservations locales n'ont pas besoin d'appeler Inventory.
+Sans URL, les verifications sont refusees, jamais remplacees par un faux succes.
+Un vrai echange avec Inventory n'a PAS ete valide.
+Decisions : responsable, route/port et DTO definitifs, authentification interservices,
+erreur 404, etats de medicaments, suppression apres verification, objectifs de delai.
+
+2. ORDER -> SUPPLIER : RESERVATION ET CYCLE DE VIE REST
+Implemente localement :
+GET /api/offres/{id} : DTO d'offre et ETag.
+GET /api/offres/{id}/disponibilite?quantite=20 : photographie, sans reserver.
+POST /api/offres/{id}/reservations : corps sans offreId, issu du chemin :
+commandeIdExterne (UUID), quantite (entier > 0), cleIdempotence (non blanche, <=128),
+expireLe (date locale ISO sans offset, convention UTC).
+POST /api/reservations est egalement conserve : meme corps avec offreId.
+Creation/rejeu identique : 201, Location /api/reservations/{id}, DTO plat.
+Reservation existante, stock suffisant, offre active et expiration future requis.
+Stock et reservation modifies dans UNE transaction locale.
+
+GET /api/reservations/{id} : DTO plat et ETag de reservation.
+GET /api/reservations/commande/{commandeIdExterne} : liste non supprimee.
+GET /api/reservations/offre/{offreId} : liste non supprimee, 404 si offre absente.
+POST /api/reservations/{id}/confirmation : ACTIVE non echue -> CONFIRMEE.
+POST /api/reservations/{id}/liberer : route du rapport initial.
+POST /api/reservations/{id}/liberation : alias phase 6 conserve.
+LIBEREE/EXPIREE repetee : pas de nouvelle restitution; CONFIRMEE refusee.
+PUT /api/reservations/{id}, If-Match : uniquement quantite, ACTIVE non echue.
+DELETE /api/reservations/{id}, If-Match : annulation puis suppression LOGIQUE.
+ACTIVE -> liberation/expiration puis archivage atomiques; LIBEREE/EXPIREE -> archivage;
+CONFIRMEE -> 409. Premier DELETE 204, GET/repetition DELETE ensuite 404, pas de second credit.
+Une suppression n'efface ni l'historique ni la cle; les listes ordinaires la masquent.
+
+Idempotence de creation : conserver la meme cle pour les tentatives d'une meme
+demande. Comparaison sur offre, commande, quantite INITIALE et expiration normalisee
+a la microseconde. Apres PUT, le rejeu initial retourne l'etat courant sans debit.
+Une cle avec un autre contenu -> 409. Apres suppression, reutilisation -> 409,
+jamais une nouvelle reservation. Ne pas regenerer une cle a chaque retry reseau.
+ETag : lire la ressource puis renvoyer son ETag fort dans If-Match pour PUT/DELETE.
+400 = donnees/header invalides; 401 = principal absent; 404 = ressource absente/supprimee;
+409 = stock, statut, cle ou conflit concurrent; 412 = precondition deja perimee.
+Sur 409 concurrent, relire puis rejouer la meme operation raisonnablement; pas de
+retry aveugle sur un refus metier. Une indisponibilite ne signifie pas stock nul.
+La quantite disponible est le STOCK LIBRE, pas le stock avant reservations.
+L'expiration automatique libere ACTIVE avec expireLe <= horloge UTC; les reserves
+confirmees ne sont pas expirees. La frequence de traitement n'est pas une garantie
+d'expiration a la milliseconde; la confirmation refuse toujours une echeance depassee.
+
+Authentification : aucune authentification HTTP n'est integree pour le moment.
+Les ecritures exigent un Principal serveur UUID et renvoient 401 en execution
+externe autonome. Les succes REST sont testes avec Principal injecte en test.
+Ne pas inventer un en-tete X-Fournisseur-Id ou un token fictif comme authentification.
+A valider avec Order : identite technique/utilisateur, roles, portee des commandes,
+autorisation des modifications/suppressions, fuseau commun et duree des reservations.
+
+3. SUPPLIER -> EMERGENCY / NOTIFICATION : OFFREMODIFIEE
+PAYLOAD V1 implemente cote Supplier; son adoption collective reste PROVISOIRE :
+eventId : UUID unique d'evenement, conserve lors des nouvelles tentatives d'envoi.
+offreId : UUID local de l'offre.
+fournisseurUserId : UUID externe du fournisseur, sans donnees personnelles supplementaires.
+champsModifies : liste de noms, par exemple prixUnitaire, devise, quantiteDisponible, active.
+dateEvenement : Instant ISO 8601 UTC avec Z.
+schemaVersion : entier 1 pour cette proposition.
+Exemple : une baisse de prix de 12.50 a 11.00 produit champsModifies=[prixUnitaire].
+Le minimum initial ne contient pas les nouvelles valeurs; convenir si le consommateur
+relit l'offre ou si des valeurs/versionOffre doivent etre ajoutees au message.
+
+A valider : exchange/type, routing keys, une queue independante pour chaque
+consommateur Emergency et Notification, noms/retenue des DLQ, delais de retry,
+declencheurs exacts (modification fournisseur seulement ou aussi debit/restitution
+de stock par reservation), cas creation/suppression, ordre/version des evenements.
+Ne pas utiliser une queue unique entre Emergency et Notification si les deux
+doivent recevoir chaque evenement : leurs consommateurs se partageraient les messages.
+
+Fiabilite implementee : supplier_outbox est ecrite dans la transaction metier.
+Le relais attend l'ACK correle et refuse un retour mandatory non route. Un retry
+garde eventId et le payload. Un crash apres ACK avant commit SQL peut produire
+un doublon : chaque consommateur Emergency/Notification devra dedupliquer.
+Le message persistant et l'ACK ne prouvent pas que les deux services ont traite
+l'evenement; deux queues distinctes doivent etre creees/bindees par leurs responsables.
+Scope choisi : changements effectifs prix/devise/stock/active, y compris stock
+des reservations/liberations/expirations. Aucun message pour un noop, un rejeu
+sans effet, la creation ou la suppression physique d'une offre. Un PUT d'offre
+regroupe ses champs modifies dans un evenement. Valider ce scope avec le groupe.
+Les messages EN_ATTENTE reprennent automatiquement quand le module est actif;
+apres 5 echecs par defaut, BLOQUE conserve le payload pour intervention explicite.
+Voir RABBITMQ_SUPPLIER.txt pour configuration, limites et reprise ciblee.
+
+4. ORDER -> SUPPLIER : COMMANDEANNULEE
+PAYLOAD V1 consomme cote Supplier; contrat et topologie collectifs a valider :
+eventId : UUID stable du message; commandeIdExterne : UUID de la commande;
+dateEvenement : Instant UTC; schemaVersion : entier 1.
+La cible peut concerner plusieurs reservations d'une meme commande; decider si
+Order transmet aussi les reservationIds et quelle est la portee de l'annulation.
+Traitement metier implemente : ACTIVE -> LIBEREE ou EXPIREE si deja echue,
+avec restitution une seule fois; LIBEREE/EXPIREE/supprimee -> aucun second credit.
+CONFIRMEE : aucune liberation automatique. Regle a CLARIFIER avec le responsable
+Order : rejet de l'annulation, retour/compensation ou autre processus explicite.
+Le code ne suppose pas qu'une commande annulee rend toujours le stock disponible.
+
+Deduplication implementee : supplier_inbox, eventId unique et empreinte du contenu,
+enregistres dans la meme transaction que les liberations et leurs nouveaux outbox.
+ACK AUTO seulement apres retour reussi du service transactionnel.
+Panne technique/concurrence -> 2 retries par defaut (3 tentatives au total), avec
+delai; puis rejet sans requeue vers la DLQ declaree. Invalide/version inconnue ->
+rejet direct. CONFIRMEE -> rollback de TOUTE cette annulation et rejet direct
+pour arbitrage Order; aucune restitution partielle ni receipt de faux succes.
+Commande sans aucune reservation -> COMMANDE_SANS_RESERVATION, rejet/DLQ :
+aucun faux succes ne masque une annulation arrivee avant la creation.
+La DLQ ne boucle pas vers la queue principale et demande une reprise explicite.
+Resoudre aussi la course event annulation avant creation/rejeu d'une reservation :
+une politique de commande annulee et une trace durable peuvent etre necessaires.
+Supplier n'enregistre pas encore un etat global de commande annulee interdisant
+une nouvelle demande avec une nouvelle cle apres cette annulation : Order doit
+coordonner le cycle de vie; ce cas reste a definir avant integration.
+Les noms configures sont des propositions Supplier isolees, pas une topologie validee.
+
+5. SANTE, CONFIGURATION ET VERSIONS
+/actuator/health : etat agrege local et MySQL, sans details ni secrets.
+/actuator/info : nom public du service et statut provisoire Inventory uniquement.
+Aucune sonde Inventory dans la sante globale : son absence ne bloque pas les lectures.
+Scheduler local configurable avec RESERVATION_EXPIRATION_ENABLED,
+RESERVATION_EXPIRATION_INTERVAL_MS et RESERVATION_EXPIRATION_INITIAL_DELAY_MS.
+Chaque passage reutilise le service transactionnel et @Version; conflit -> nouvelle
+lecture au prochain passage, aucun second credit. Pas de verrou distribue ajoute.
+
+Supplier local : Java 17, Boot 4.1.2, Cloud 2025.1.2, MySQL 8.4.13.
+Revision distante lue le 30/11/2026 : 46ece09555a6234112289bd4e18ba9e8ab649287.
+Les POM distants utilisent Java 17, Boot 4.2.0 et Cloud 2026.0.0.
+Ils ajoutent notamment RabbitMQ/Eureka; ces ajouts n'ont pas ete fusionnes ici.
+Des versions internes differentes n'interdisent pas HTTP/JSON : le contrat doit
+etre compatible. L'alignement du socle se decide avec le groupe avant une fusion.
+Inventory distant utilise PostgreSQL; cela ne change pas la base independante MySQL
+de Supplier. Aucun partage de tables ni acces a une autre base n'est prevu.
+
+6. VALIDATIONS COLLECTIVES A OBTENIR
+Route/DTO/erreurs Inventory et communication reelle; authentification et autorisations;
+acceptation de la suppression logique pour le CRUD enseigne; duree/fuseau des reserves;
+regle CommandeAnnulee apres confirmation et avant creation; payloads/versions/routage;
+outbox/inbox, reprises, DLQ, evolution de schema, tests bout en bout et de charge.
+Ce document prepare les echanges : il n'annonce pas une integration deja terminee.

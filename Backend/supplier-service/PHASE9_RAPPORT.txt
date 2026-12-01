@@ -1,0 +1,497 @@
+PHASE 9 — FINALISATION DU DEVELOPPEMENT INDIVIDUEL DE SUPPLIER SERVICE
+Date : 30 novembre 2026
+Dossier : Backend/supplier-service
+Java 17 — Spring Boot 4.1.2 — Spring Cloud 2025.1.2 — MySQL 8.4.13
+
+BILAN
+123 tests reussis, 0 echec, 0 erreur, 0 ignore : 97 cas precedents conserves
+et 26 nouveaux. Compilation et empaquetage reussis.
+Le CRUD metier des deux entites est disponible, avec suppression LOGIQUE des
+reservations pour preserver historique, stock et idempotence.
+Les quatre routes manquantes du rapport initial ont ete ajoutees sans retirer
+les routes de phase 6. Le document OpenAPI decrit 21 operations metier + 2 Actuator.
+Expiration automatique et endpoints Actuator verifies aussi dans une application
+reelle avec MySQL/prod, sans classes de test et sans client Inventory simule.
+Aucune integration RabbitMQ, Eureka, Gateway ou Keycloak n'est commencee ici.
+
+Le code ne duplique pas la logique d'expiration/liberation et ne supprime aucune
+table d'historique. Aucun autre microservice modifie, aucun commit/merge/push.
+Ce rapport explique les choix; le code reste dans ses fichiers, sans recopie integrale.
+
+1. EXIGENCES DU PROFESSEUR ET ECARTS CONSTATES
+Le texte initial fourni impose deux entites liees et un CRUD utilisable sur chacune.
+OffreProduit possedait deja creation, lecture, modification, suppression conditionnelle.
+ReservationOffre possedait creation, lecture et transitions, mais aucun PUT/DELETE.
+
+Le rapport initial citait aussi :
+POST /api/offres/{id}/reservations
+POST /api/reservations/{id}/liberer
+La phase 6 utilisait POST /api/reservations et le suffixe /liberation a la place.
+Ces routes etaient utiles mais ne suffisaient pas a respecter exactement les noms
+du contrat initial. Les deux routes initiales sont maintenant exposees en plus.
+Leurs controllers appellent les memes services : aucune logique de stock copiee.
+
+Correspondance finale des exigences REST initiales :
+GET    /api/offres                         conserve
+GET    /api/offres/{id}                    conserve
+POST   /api/offres                         conserve
+PUT    /api/offres/{id}                    conserve
+DELETE /api/offres/{id}                    conserve (sans historique uniquement)
+GET    /api/offres/{id}/disponibilite       conserve
+POST   /api/offres/{id}/reservations        ajoute, offreId issu du chemin
+GET    /api/reservations/{id}               conserve + ETag
+GET    /api/reservations                    conserve
+POST   /api/reservations/{id}/liberer       ajoute, alias de /liberation
+PUT    /api/reservations/{id}               ajoute, quantite uniquement
+DELETE /api/reservations/{id}               ajoute, annulation/archivage logiques
+
+Les 17 operations de phase 6 sont toutes conservees : 17 + 4 = 21 metier.
+Les corps JSON preexistants sont conserves. Pour la route imbriquee, le nouveau
+DTO ne repete pas offreId : cela empeche un conflit entre URL et contenu.
+La spec initiale ne precisait pas les corps du nouveau PUT ni les preconditions :
+les choix quantite seule et If-Match sont maintenant documentes explicitement.
+L'acceptation pedagogique de la suppression logique doit etre expliquee au
+professeur; elle respecte la regle de conservation de l'historique du projet.
+
+Les autres exigences globales ne sont pas toutes annoncees comme integrees :
+le client Feign existe et est teste, mais l'API Inventory reelle reste a valider.
+Publication/consommation asynchrones sont preparees dans le document de contrats,
+pas implementees : elles appartiennent a l'integration collective exclue ici.
+
+2. REGLES CRUD PROPOSEES AVANT IMPLEMENTATION
+La solution a ete presentee avant de coder les mutations. L'utilisateur a ensuite
+confirme : annuler et archiver ACTIVE avec restitution; archiver LIBEREE/EXPIREE;
+refuser CONFIRMEE.
+
+PUT reservation :
+- Seulement ACTIVE et non echue.
+- Quantite entiere > 0; offre, commande, cle et expiration restent immuables.
+- Quantite supplementaire <= stock libre et offre active pour une augmentation.
+- Une reduction est permise meme si l'offre a ete desactivee : elle libere du stock.
+- Verification de la version et ecriture de la reservation/offre dans une transaction.
+- Arithmetique en long pour le calcul intermediaire puis controle Integer.MAX_VALUE.
+- Echec => rollback, aucun changement partiel de quantite ou de stock.
+- CONFIRMEE/LIBEREE/EXPIREE ou ACTIVE deja echue : conflit 409.
+- ETag obtenu sur GET de reservation; If-Match obligatoire sur PUT et DELETE.
+  ETag perime avant ecriture : 412; course d'ecriture optimiste : 409.
+
+DELETE reservation :
+- ACTIVE : reutilise libererReservation(), puis marque supprimeLe dans la meme
+  transaction. Si deja echue : le statut devient EXPIREE, sinon LIBEREE.
+- LIBEREE/EXPIREE : ajoute uniquement la date d'archive, sans autre restitution.
+- CONFIRMEE : refus 409; aucune nouvelle transition inventee.
+- Premier succes : 204 sans corps. Ensuite GET/PUT/DELETE et transitions ordinaires
+  renvoient 404; la repetition ne restitue donc rien de plus.
+  L'idempotence concerne l'effet : un DELETE repete peut renvoyer 404 apres le 204.
+- Les listes et filtres de l'API masquent les archives.
+- La ligne physique, la cle unique, la relation a l'offre et l'historique restent.
+- Une cle de creation appartenant a une reservation supprimee produit 409 et
+  ne peut pas recreer une reservation/debiter le stock.
+- Une archive continue a proteger l'offre de la suppression et a figer sa devise,
+  puisque l'historique des reservations doit rester exploitable.
+
+Pourquoi pas un vrai DELETE SQL ?
+Effacer la ligne effacerait aussi la preuve d'idempotence : une ancienne requete
+pourrait recreer une reservation avec sa cle et debiter a nouveau le stock.
+Une purge future exigerait une politique de retention et une preuve durable
+d'idempotence distincte. Cette nouvelle fonctionnalite n'est pas ajoutee ici.
+
+3. IDEMPOTENCE ET EVOLUTION DU SCHEMA
+Avant, la comparaison de rejeu utilisait la quantite actuelle.
+Apres un PUT, cette quantite change : comparer la demande initiale a la nouvelle
+aurait casse l'idempotence. quantiteInitiale conserve donc l'empreinte de creation.
+Le rejeu garde les comparaisons offre/commande/expiration et utilise cette empreinte.
+Il retourne l'etat courant de la meme reservation, sans nouveau debit.
+
+Deux colonnes techniques ajoutees a reservation_offre :
+quantite_initiale INT NULL
+supprime_le DATETIME(6) NULL
+Pas de troisieme entite ni de nouvelle table metier. Les UUID, prix, FK, contraintes
+sur quantites et cles existantes ainsi que les deux @Version sont conserves.
+Ces colonnes techniques ne sont pas exposees dans les DTO de reponse.
+
+Compatibilite des anciennes lignes :
+quantiteInitiale est nullable pour permettre leur lecture apres ajout de colonne.
+Quand elle est nulle, la quantite courante est encore celle de la creation, puisque
+les versions anterieures ne proposaient pas de modification. Avant leur premiere
+modification, cette valeur est capturee une seule fois dans quantiteInitiale.
+Un test MySQL simule precisement une ancienne ligne avec cette colonne nulle.
+
+Avec dev, Hibernate update a effectivement ajoute ces deux colonnes.
+Avec prod, validate ne les ajoute pas : appliquer une migration avant lancement.
+schema/PHASE9_MIGRATION.sql fournit la migration MANUELLE de l'ancien schema,
+une seule fois, et son backfill. Ne pas executer ses ADD COLUMN si dev/Hibernate
+a deja cree les colonnes. Le script n'est pas un initialiseur d'application.
+Le fichier de migration n'a PAS ete execute sur cette base deja evoluee par dev.
+Aucun Flyway/Liquibase ni automatisme de migration prod invente.
+
+4. EXEMPLE A EXPLIQUER AU PROFESSEUR
+Une offre a 100 unites libres.
+Une pharmacie reserve 20 : il reste 80.
+Elle modifie la reservation a 30 : on debite seulement 10 de plus, il reste 70.
+Elle la reduit a 10 : on restitue 20, il reste 90.
+Un rejeu de la creation initiale de 20 avec sa meme cle retrouve cette reservation
+devenue 10; il ne cree rien et le stock reste 90.
+Si elle supprime maintenant cette ACTIVE : on libere les 10, puis on archive;
+le stock revient a 100, la ligne reste en historique.
+Un second DELETE renvoie 404 et le stock reste 100.
+Si elle avait confirme, la suppression serait refusee : la regle d'annulation
+d'une commande deja confirmee doit etre convenue avec Order.
+
+5. EXPIRATION AUTOMATIQUE
+ExpirationReservationsScheduler ne contient aucune regle de calcul du stock.
+Il appelle traiterReservationsExpirees() du service existant, par son proxy Spring.
+Ce service traite ACTIVE avec expireLe <= horloge UTC, change en EXPIREE et
+restitue exactement une fois dans sa transaction locale.
+Les dates restent LocalDateTime, convention UTC, precision microseconde.
+
+Configuration au demarrage :
+RESERVATION_EXPIRATION_ENABLED=true par defaut
+RESERVATION_EXPIRATION_INTERVAL_MS=60000 par defaut
+RESERVATION_EXPIRATION_INITIAL_DELAY_MS=10000 par defaut
+Mettre enabled=false supprime le bean ordonnanceur et ses taches.
+L'intervalle doit etre > 0, le delai initial >= 0.
+Ces valeurs sont lues au demarrage; les changer demande un redemarrage.
+
+fixedDelay signifie : attendre l'intervalle APRES la fin du passage precedent.
+Cela evite deux passages qui se chevauchent dans un meme ordonnanceur local.
+Ce n'est pas une promesse d'expiration exacte a la milliseconde : les operations
+metier refusent deja de confirmer/modifier une ACTIVE dont l'echeance est depassee.
+
+Concurrence :
+le scheduler n'ouvre pas lui-meme une transaction autour du service.
+Le proxy transactionnel ouvre/clot la transaction du lot; les exceptions en sortent
+apres rollback. Le scheduler peut alors les traiter sans continuer une transaction
+invalide. Au prochain passage, le service relit l'etat courant.
+Versions sur offre ET reservation, transitions terminales et transaction commune
+protegent contre double restitution, meme face a liberation/suppression concurrente.
+Plusieurs instances peuvent selectionner les memes lignes; le perdant annule son
+lot et relit plus tard. Aucun verrou distribue ni infrastructure collective ajoute.
+
+Un conflit est journalise sans masquer un succes. Une autre erreur est journalisee
+avec son type; le passage suivant reste possible. Pas de retry immediat infini.
+Le traitement par lot est conserve : un conflit ou une ligne invalide annule le
+lot entier. Une ligne durablement invalide exige une correction; les volumes et
+une eventuelle strategie de decoupage resteront a evaluer avec le groupe.
+Aucun test de charge ou de tolerance a toutes les pannes possibles revendique.
+
+6. ACTUATOR
+Seule nouvelle dependance d'application :
+spring-boot-starter-actuator, version geree par le parent Boot 4.1.2.
+Les bibliotheques Actuator et Health 4.1.2 sont reellement presentes dans le JAR.
+Aucune version Boot/Cloud/Java/MySQL/Lombok/Feign existante modifiee.
+
+Exposition :
+GET /actuator/health : etat agrege local/MySQL, sans detail, composant ni connexion.
+Reponse reelle verifiee : {"status":"UP"}.
+GET /actuator/info : uniquement application.nom=supplier-service et
+application.contratInventory=provisoire, via un InfoContributor specifique.
+Health et info sont en lecture seule; l'acces aux autres endpoints est refuse
+et ils ne sont pas exposes. L'exposition JMX est exclue.
+Les contributeurs info par defaut sont desactives : pas d'environnement, Git,
+build, version Java ni secret de configuration publie.
+Les groupes probes liveness/readiness sont explicitement desactives ici pour
+conserver la reponse minimale; leur conception reste un choix de plateforme.
+Inventory n'est pas une dependance globale de sante et n'est pas contacte par health.
+Le contexte reel a confirme la presence du contributeur de sante MySQL.
+
+Verifications :
+HTTP 200 reels sur health/info avec MySQL reel et Inventory absent;
+404 reels sur /actuator/env, /actuator/configprops et /actuator/scheduledtasks.
+Les tests verifient aussi beans, heapdump, loggers, mappings absents et POST health
+interdit. Une panne MySQL n'a pas ete provoquee; aucune reponse DOWN observee
+n'est revendiquee. Le contrat documente le 503 attendu lorsque la sante est DOWN.
+L'image Docker n'a pas ete construite/testee; le guide explique l'utilisation
+future de health pour une sonde sans ajouter de HEALTHCHECK fictif.
+
+7. ANNOTATIONS ET COMPOSANTS : EXPLICATION SIMPLE
+@Entity/@Column : ReservationOffre reste une ligne JPA; les deux nouvelles colonnes
+conservent l'empreinte et l'archive sans detruire l'historique.
+@Positive : la quantite du PUT doit etre > 0; @NotNull interdit une absence/null.
+Les anciens champs de requete ne sont pas acceptes dans le nouveau DTO.
+@Valid : le controller declenche les contraintes du DTO avant d'appeler le service.
+@RequestBody : lit le JSON. @PathVariable : prend l'UUID de l'URL.
+@RequestHeader : exige If-Match; cet ETag est compare a la version courante.
+@PutMapping/@DeleteMapping : rendent les nouvelles operations accessibles en REST;
+ils n'implementent pas la regle de stock dans le controller.
+@PostMapping avec deux chemins : /liberation et /liberer reutilisent la meme methode.
+
+@Service/@Transactional : le service porte les regles et groupe les changements
+de stock, quantite, statut et archive dans une seule transaction. Erreur = rollback.
+@Version : Hibernate verifie que la ligne n'a pas ete modifiee depuis sa lecture;
+le perdant d'une course ne peut pas restituer ni debiter avec des donnees perimees.
+@Version existait deja; ses protections sont reutilisees, pas remplacees.
+
+@Configuration/@Bean : ExpirationSchedulingConfig fabrique le scheduler une seule
+fois. Ce dernier n'est pas aussi @Component : pas de seconde instance accidentelle.
+@ConditionalOnProperty : le commutateur false empeche l'enregistrement du scheduler.
+@EnableScheduling : installe le mecanisme Spring qui repere et programme @Scheduled.
+@Scheduled : declare le delai entre passages, sans recopier la logique d'expiration.
+@ConfigurationProperties : regroupe les reglages dans ExpirationProperties.
+@Validated/@Min : refusent une configuration active avec des delais incoherents.
+@Component : enregistre SupplierInfoContributor, qui ne publie que des valeurs publiques.
+
+8. TESTS DETERMINISTES ET CONSERVATION DES 97 CAS
+Les tests Maven ne doivent pas lancer une tache qui expire les fixtures d'un autre
+test pendant leur execution. Surefire fixe donc expiration.enabled=false pour
+les contextes ordinaires de test; AUCUN test n'est desactive/ignore.
+Les tests de scheduling activent explicitement leur propre configuration et
+utilisent un TaskScheduler controle : la vraie methode @Scheduled est enregistree,
+puis le Runnable est declenche sans attendre une duree arbitraire.
+L'horloge metier mutable deja presente est fixee pour tester la borne d'expiration.
+Il n'y a pas de sleep dans ces nouveaux tests JUnit. Les courses MySQL utilisent
+une barriere pour aligner les lectures et des delais maximum pour eviter un blocage.
+Pour des tests lances hors Maven, prevoir aussi la desactivation des taches de fond.
+
+Deux fichiers de tests precedents ont ete adaptes, sans perdre leurs cas :
+- OpenApiContractTests : les trois cas restent; comptage 17 -> 21, nouveaux DTO,
+  supervision documentee a part des mappings metier.
+- RestControllersTests : les 25 cas restent; la verification de 405 porte sur
+  PATCH reservation, car DELETE devient volontairement une methode valide.
+Les autres sources de tests anterieures sont inchangees.
+
+Nouveaux tests (26) :
+ReservationCrudTests : 13
+  augmentation/reduction et stock; rejeu initial apres modification;
+  quantites invalides et insuffisantes; offre inactive; statuts termines/echeance;
+  archive, filtrage et cle conservee; liberee/expiree sans double restitution;
+  confirmee protegee; suppression tardive; ancienne version/debordement;
+  ancienne ligne sans empreinte; trois courses concurrentes :
+  modification contre liberation, deux suppressions, expiration contre suppression.
+ReservationCrudRestTests : 5
+  creation imbriquee/alias liberer; PUT et DTO; DELETE 204 puis 404;
+  confirmee refusee; principal/If-Match/precondition.
+ExpirationSchedulingTests : 4
+  enregistrement avec intervalle configure; desactivation; intervalle nul refuse;
+  conflit et erreur technique n'empechent pas le passage suivant.
+ExpirationAutomatiqueTests : 1
+  appel scheduler -> vrai service/MySQL; borne exacte, future/confirmee ignorees,
+  passage repete sans double restitution.
+ActuatorEndpointsTests : 3
+  health strict sans details; info strict sans secret; endpoints sensibles et
+  ecritures Actuator non exposes.
+
+Resultat final : 97 + 26 = 123 tests, 0 echec, 0 erreur, 0 ignore.
+Les tests JPA/metier/REST utilisent MySQL reel et dev, pas H2.
+Inventory reste simule pour ces tests comme en phases precedentes.
+
+9. RESULTATS REELS ET COMMANDES EXECUTEES
+PowerShell, depuis Backend/supplier-service, JAVA_HOME pointe vers le JDK 17
+installe sur ce poste (Corretto 17.0.15).
+
+.\mvnw.cmd clean compile
+  BUILD SUCCESS; 44 sources principales, release 17.
+.\mvnw.cmd test
+  BUILD SUCCESS; 123 tests, 0 echec, 0 erreur, 0 ignore.
+.\mvnw.cmd -Dtest=ExpirationSchedulingTests,ExpirationAutomatiqueTests,ActuatorEndpointsTests test
+  8 tests reussis lors du controle cible.
+.\mvnw.cmd -Dtest=ReservationCrudTests,ReservationCrudRestTests test
+  18 tests reussis.
+.\mvnw.cmd jar:jar spring-boot:repackage dependency:build-classpath -DincludeScope=runtime -Dmdep.outputFile=FICHIER_TEMPORAIRE
+  BUILD SUCCESS; JAR executable cree et classpath runtime prepare.
+jar tf target/supplier-service-0.0.1-SNAPSHOT.jar
+  Actuator/Health 4.1.2, Feign 5.0.2, pilote MySQL 9.7.0;
+  OpenAPI et config prod presents; aucune classe de test ni fichier .env trouve.
+Validation OpenAPI externe : document valide, 23 operations (21 metier + 2 Actuator).
+
+Une premiere execution complete a trouve deux echecs, corriges a leur cause :
+1) ancien test attendait encore 405 pour DELETE maintenant implemente :
+   son intention de verifier 405 est conservee en utilisant PATCH non implemente;
+   les nouveaux tests verifient bien le vrai DELETE et ses regles.
+2) comparaison stricte health trouvait un champ groups liveness/readiness :
+   la configuration minimale choisie desactive explicitement ces probes.
+La compilation et toute la suite ont ensuite ete reexecutees avec succes.
+Aucun changement metier de stock n'a ete masque pour rendre les tests verts.
+
+Controle autonome supplementaire :
+une sonde Java TEMPORAIRE hors depot a demarre SpringApplication avec seulement
+target/classes et les dependances runtime, profil prod et MySQL reel.
+Ni target/test-classes, ni faux client Inventory, ni classes Mockito dans ce runtime.
+URL Inventory vide, schema valide, serveur lie a 127.0.0.1 sur port aleatoire.
+Intervalle 100 ms et delai initial 50 ms UNIQUEMENT pour cette demonstration;
+les defauts de l'application restent 60000/10000 ms.
+Une fixture locale represente 20 unites reservees et deja echues, stock libre 80.
+Le vrai thread scheduling-1 a expire la reservation et porte le stock a 100,
+sans appel manuel a traiterReservationsExpirees().
+Cette demonstration utilise une attente bornee de l'effet, pas un test JUnit
+reposant sur une horloge aleatoire. Les tests JUnit restent controles/deterministes.
+
+Resultats observes :
+- expiration reelle : EXPIREE, stock 100;
+- reservation 20 puis modification a 30 : stock 70;
+- suppression logique de cette ACTIVE : stock 100 et ligne historique conservee;
+- GET de l'archive : 404;
+- GET /actuator/health, /actuator/info, /openapi.json, /api/offres,
+  /api/reservations : 200;
+- GET /actuator/env, /actuator/configprops, /actuator/scheduledtasks : 404;
+- ETag reel sur lecture d'une reservation;
+- contributeur de sante MySQL effectivement enregistre;
+- aucune communication Inventory reelle annoncee.
+Le contexte a ete ferme normalement. Apres nettoyage des seules fixtures :
+supplier_db.offre_produit = 0 ligne, supplier_db.reservation_offre = 0 ligne.
+
+Journaux de controle dans le dossier temporaire, pas dans le depot :
+pharmaflow-supplier-phase9-scheduling-compile.log
+pharmaflow-supplier-phase9-scheduler-test.log
+pharmaflow-supplier-phase9-crud-test.log
+pharmaflow-supplier-phase9-final-compile.log
+pharmaflow-supplier-phase9-final-test.log
+pharmaflow-supplier-phase9-package.log
+pharmaflow-supplier-phase9-autonomie.log
+Rapports JUnit : target/surefire-reports (ignore par Git).
+La sonde temporaire n'est pas ajoutee au projet ni a une image.
+
+10. CONTRATS POUR LE GROUPE
+CONTRATS_INTERSERVICES.txt prepare les quatre echanges demandes :
+- Supplier -> Inventory : route configurable/DTO/404 metier/timeouts, PROVISOIRE.
+- Order -> Supplier : reservation, confirmation, liberation, modification,
+  suppression logique, idempotence, ETag, erreurs, identite et fuseau.
+- Supplier -> Emergency/Notification : proposition OffreModifiee avec eventId,
+  offreId, fournisseurUserId, champsModifies, dateEvenement, schemaVersion.
+- Order -> Supplier : proposition CommandeAnnulee, deduplication et comportement
+  pour plusieurs reservations/etats, notamment le cas CONFIRMEE non resolu.
+
+Le document distingue ce qui fonctionne localement et les schemas proposes.
+Il explique outbox/inbox, confirmations, reprises et DLQ comme decisions FUTURES,
+sans creer producer/consumer, exchange/queue ou configuration RabbitMQ.
+L'annulation avant creation/rejeu d'une reservation et l'annulation apres
+confirmation exigent un accord avec Order. Aucune liberation arbitraire de
+CONFIRMEE n'est implementee.
+Aucun membre du groupe n'a ete contacte ou notifie automatiquement.
+
+11. VERIFICATION GIT ET ETAT DISTANT
+Commandes de lecture :
+git ls-remote --symref origin HEAD
+git fetch --no-tags origin main
+git rev-parse HEAD / origin/main
+git log -1 origin/main
+git show origin/main:CHEMIN_DU_POM
+git rev-list --left-right --count HEAD...origin/main
+git diff --check
+git ls-files --cached --others --exclude-standard
+git check-ignore -v .env .env.production target/...
+Le fetch actualise la reference distante pour inspection, sans merge/pull/rebase,
+sans ecraser le dossier de travail et sans changer de configuration Git.
+
+HEAD local : 82f87410d6191f011660d4ec57931365646addd7.
+main distant : 46ece09555a6234112289bd4e18ba9e8ab649287.
+La branche locale est en retard d'un commit (0 local, 1 distant).
+Le commit distant aligne les dependances et configure une Gateway.
+Ses dix POM Backend lus (gateway, campagne, claims/returns, delivery, emergency,
+eureka, inventory, order, supplier, user) declarent Java 17, Boot 4.2.0 et
+Cloud 2026.0.0. Plusieurs ajoutent RabbitMQ et Eureka.
+Supplier LOCAL reste Java 17, Boot 4.1.2, Cloud 2025.1.2.
+Aucune migration de version ni ajout de ces composants distants fusionne.
+Le snapshot distant supprime/remplace aussi des squelettes locaux Pharmacy/AI;
+aucun de ces changements n'a ete applique au dossier de travail.
+
+Le distant modifie les trois fichiers Supplier pom.xml, application.properties
+et SupplierServiceApplication.java : un futur rapprochement doit preserver
+les travaux individuels non committes et traiter explicitement ces recouvrements.
+Les developpements des phases precedentes sont toujours pour beaucoup non suivis
+ou non committes. Aucun commit/staging/merge/push n'a ete fait a leur place.
+
+Verification des secrets et fichiers :
+- .env et .env.production sont ignores par les regles existantes.
+- .env.example est autorise et ne contient que des exemples/valeurs non secretes.
+- target/ et JAR sont ignores; aucun fichier temporaire/cle privee candidat trouve.
+- La vraie valeur du mot de passe local a ete comparee aux fichiers Supplier
+  candidats a Git : aucune occurrence, sans imprimer cette valeur.
+- Aucun mot de passe litteral non vide hors placeholder dans les configurations
+  Supplier candidates. Les chaines fictives des tests ne sont pas des secrets.
+- Aucun .env ni fichier temporaire n'est inclus dans le JAR inspecte.
+- Les scripts/rapports de controle temporaires restent hors depot.
+- Aucun changement ni nouveau fichier hors Backend/supplier-service detecte.
+- git diff --check reussit.
+Il s'agit du controle de l'etat actuel, pas d'une garantie sur un futur ajout
+manuel de secrets. Aucune valeur de connexion privee n'est recopiee ici.
+
+12. FICHIERS CREES (14) ET ROLE
+- src/main/java/tn/pharmaflow/supplier_service/config/ExpirationProperties.java
+  Role : Lie les intervalles configurables et refuse un intervalle nul/negatif ou un delai initial negatif.
+- src/main/java/tn/pharmaflow/supplier_service/config/ExpirationSchedulingConfig.java
+  Role : Active Spring Scheduling et cree exactement un scheduler seulement si le commutateur est actif.
+- src/main/java/tn/pharmaflow/supplier_service/config/SupplierInfoContributor.java
+  Role : Fournit a Actuator uniquement le nom public du service et le statut provisoire Inventory.
+- src/main/java/tn/pharmaflow/supplier_service/dto/reservation/ReservationOffreCreationDTO.java
+  Role : Corps de la creation imbriquee : offreId vient exclusivement du chemin.
+- src/main/java/tn/pharmaflow/supplier_service/dto/reservation/ReservationOffreUpdateDTO.java
+  Role : Corps de modification limite a une quantite entiere strictement positive.
+- src/main/java/tn/pharmaflow/supplier_service/scheduling/ExpirationReservationsScheduler.java
+  Role : Delegue le lot au service existant; un conflit/une panne reporte le traitement au prochain passage.
+- src/test/java/tn/pharmaflow/supplier_service/controller/ActuatorEndpointsTests.java
+  Role : Trois tests MySQL/MockMvc : sante, informations publiques strictes, endpoints sensibles absents.
+- src/test/java/tn/pharmaflow/supplier_service/controller/ReservationCrudRestTests.java
+  Role : Cinq tests des nouvelles routes, validations, ETag, annulation logique et protections.
+- src/test/java/tn/pharmaflow/supplier_service/scheduling/ExpirationSchedulingTests.java
+  Role : Quatre tests deterministes de l'enregistrement, desactivation, intervalle et reprise.
+- src/test/java/tn/pharmaflow/supplier_service/service/ExpirationAutomatiqueTests.java
+  Role : Teste le passage scheduler avec le vrai service/MySQL et une horloge fixe.
+- src/test/java/tn/pharmaflow/supplier_service/service/ReservationCrudTests.java
+  Role : Treize tests de stock, idempotence, archives, anciennes lignes et trois courses concurrentes.
+- CONTRATS_INTERSERVICES.txt
+  Role : Contrats a partager pour Inventory, Order et les deux evenements; statut provisoire explicite.
+- schema/PHASE9_MIGRATION.sql
+  Role : Migration manuelle des deux colonnes techniques, avec backfill pour l'ancien schema.
+- PHASE9_RAPPORT.txt
+  Role : bilan pedagogique, decisions, controles reels et limites, sans duplication du code.
+
+13. FICHIERS MODIFIES (14) ET ROLE
+- src/main/java/tn/pharmaflow/supplier_service/controller/OffreProduitController.java
+  Role : Ajoute POST /api/offres/{id}/reservations en reutilisant le service API de reservation.
+- src/main/java/tn/pharmaflow/supplier_service/controller/ReservationOffreController.java
+  Role : Ajoute PUT/DELETE, ETag en lecture et l'alias /liberer sans retirer les routes precedentes.
+- src/main/java/tn/pharmaflow/supplier_service/entity/ReservationOffre.java
+  Role : Ajoute l'empreinte quantiteInitiale et supprimeLe pour idempotence et suppression logique.
+- src/main/java/tn/pharmaflow/supplier_service/repository/ReservationOffreRepository.java
+  Role : Ajoute les lectures visibles non supprimees; conserve les recherches brutes pour historique/cles.
+- src/main/java/tn/pharmaflow/supplier_service/service/ReservationOffreService.java
+  Role : Ajuste le stock par difference, archive atomiquement, conserve l'empreinte et masque les suppressions.
+- src/main/java/tn/pharmaflow/supplier_service/service/api/ReservationOffreApiService.java
+  Role : Adapte les nouvelles mutations aux DTO/ETag et controle les preconditions HTTP.
+- src/main/java/tn/pharmaflow/supplier_service/web/VersionHttp.java
+  Role : Generalise le message d'ETag pour les offres et les reservations.
+- src/main/resources/application.properties
+  Role : Parametres du scheduler et exposition Actuator minimale, sans details de connexion.
+- src/main/resources/static/openapi.json
+  Role : Documente 21 operations metier et 2 endpoints Actuator, contraintes et reponses.
+- src/test/java/tn/pharmaflow/supplier_service/controller/OpenApiContractTests.java
+  Role : Conserve ses trois tests, adapte le comptage a 21 et ajoute les schemas des nouveaux DTO.
+- src/test/java/tn/pharmaflow/supplier_service/controller/RestControllersTests.java
+  Role : Conserve 25 tests; le cas 405 utilise PATCH, puisque DELETE est maintenant implemente.
+- pom.xml
+  Role : Ajoute Actuator gere par le parent 4.1.2; Surefire empeche les taches de fond de perturber les fixtures.
+- .env.example
+  Role : Documente les trois variables d'expiration, sans ajouter de valeur secrete.
+- EXPLOITATION_SUPPLIER.txt
+  Role : Actualise les commandes, 21 routes, Actuator, scheduler et preparation du schema prod.
+
+Les rapports des phases precedentes, le contrat Inventory detaille, .env prive,
+.gitignore et les autres microservices restent inchanges.
+Les noms de package et les versions imposes sont conserves.
+
+14. CE QUI RESTE AVANT L'INTEGRATION COLLECTIVE
+Le developpement individuel ajoute est verifie localement et documente.
+Les ecritures REST exigent toujours un Principal serveur : sans integration
+d'identite, les appels externes autonomes renvoient 401. Le CRUD est teste
+avec un Principal MockMvc injecte et par appels metier reels; aucune fausse
+authentification n'a ete ajoutee pour faire croire a un acces utilisateur complet.
+Les autorisations definitives sur reservations/commandes restent a definir avec Order.
+
+Valider les routes/DTO/erreurs Inventory et faire un vrai test HTTP entre services.
+Valider logique d'annulation confirmee, identites/roles et portee des commandes.
+Valider payloads, versions et routage des evenements, puis implementer outbox/inbox
+et messagerie seulement dans une phase autorisee.
+Convenir de l'alignement Boot 4.2.0/Cloud 2026.0.0 avant toute fusion.
+Appliquer une migration de schema prod selon la procedure retenue, ajuster
+l'intervalle d'expiration/volumes et tester l'image Docker sur une machine equipee.
+La charge, les pannes distribuees et l'integration collective ne sont pas annoncees
+comme deja validees. Aucun passage a ces integrations n'est lance automatiquement.
+
+REFERENCES PRIMAIRES
+Spring Boot 4.1, Actuator et controles d'exposition :
+https://docs.spring.io/spring-boot/4.1/reference/actuator/endpoints.html
+Spring Framework, scheduling et delais entre passages :
+https://docs.spring.io/spring-framework/reference/integration/scheduling.html
+Les autres preuves sont le code local, les rapports JUnit, les reponses HTTP,
+les controles MySQL et la revision Git distante precise ci-dessus.

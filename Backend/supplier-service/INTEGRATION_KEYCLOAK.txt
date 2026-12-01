@@ -1,0 +1,204 @@
+PHASE 12 — CONTRAT DE SECURITE PROVISOIRE SUPPLIER
+
+Matrice preparee AVANT implementation de la securite.
+Regles confirmees : fournisseur proprietaire pour ses ecritures; controle local
+de chaque JWT; absence de confiance dans JSON/en-tete d'identite; droits techniques
+limites pour Order. Les noms de roles, scopes, clients, realm et claim de liaison
+ci-dessous sont des PROPOSITIONS : aucun contrat Keycloak/User Service n'est defini
+dans le snapshot Git inspecte. Pas de serveur Keycloak cree dans Supplier.
+
+Identite humaine : JWT valide + role FOURNISSEUR, PHARMACIEN ou ADMINISTRATEUR.
+FOURNISSEUR seul peut ecrire les offres, en restant leur proprietaire.
+ADMINISTRATEUR n'obtient ni ecriture globale, ni commande de reservation.
+Proposition de liaison : claim signe fournisseur_user_id contenant l'UUID de
+User Service. Pas de repli sur sub; la correspondance sub/User Service est inconnue.
+Le claim doit etre gere par User Service/administration, jamais auto-modifiable
+par l'utilisateur dans son profil Keycloak.
+
+Clients techniques : azp dans une liste explicite ET scope adapte. Une liste vide
+n'autorise personne. Le responsable Keycloak doit reserver ces clients aux comptes
+de service client_credentials, sans flux utilisateur ni delegation/token exchange.
+Un azp seul ne prouve pas le grant OAuth d'origine : cette restriction cote serveur
+d'identite est indispensable. Aucun ROLE_ADMINISTRATEUR universel n'est introduit.
+
+MATRICE DES 21 OPERATIONS (politique proposee, appliquee localement)
+H = FOURNISSEUR/PHARMACIEN/ADMINISTRATEUR authentifie.
+F = FOURNISSEUR avec UUID signe; propriete verifiee pour toute mutation existante.
+L = H OU Order/Emergency autorise avec scope supplier.offres.read.
+R = client Order autorise avec scope supplier.reservations.read.
+W = client Order autorise avec scope supplier.reservations.write.
+
+GET    /api/offres                                      L
+GET    /api/offres/{id}                                 L
+GET    /api/offres/fournisseur/{fournisseurUserId}       L
+GET    /api/offres/medicament/{medicamentIdExterne}      L
+GET    /api/offres/{id}/disponibilite                    L
+POST   /api/offres                                      F
+PUT    /api/offres/{id}                                 F + propriete + If-Match
+PATCH  /api/offres/{id}/activation                      F + propriete + If-Match
+PATCH  /api/offres/{id}/desactivation                   F + propriete + If-Match
+DELETE /api/offres/{id}                                F + propriete + If-Match
+POST   /api/offres/{id}/reservations                    W
+GET    /api/reservations                                R
+GET    /api/reservations/{id}                           R
+GET    /api/reservations/commande/{commandeIdExterne}    R
+GET    /api/reservations/offre/{offreId}                 R
+POST   /api/reservations                                W
+POST   /api/reservations/{id}/confirmation              W
+POST   /api/reservations/{id}/liberation                W
+POST   /api/reservations/{id}/liberer                   W (alias)
+PUT    /api/reservations/{id}                           W + If-Match
+DELETE /api/reservations/{id}                          W + If-Match
+
+Une pharmacie ne reserve pas directement sous son identite utilisateur : Order
+doit autoriser sa commande puis appeler Supplier avec son compte technique.
+Emergency peut lire les offres, jamais modifier le stock ni les reservations.
+Les lectures humaines des offres incluent les etats actuellement exposes par
+le contrat existant; un filtrage plus fin reste a convenir avec le groupe.
+Le client Order est une frontiere de confiance : Supplier ne peut pas encore
+verifier l'appartenance d'une commande a une pharmacie sans contrat Order.
+Authentifier Order ne remplace pas cette responsabilite dans son propre service.
+
+Supervision : GET /actuator/health minimal sans details autorise sans JWT pour
+la sonde interne. /actuator/info et /openapi.json necessitent ADMINISTRATEUR ou
+un client de supervision autorise avec scope supplier.monitoring.read.
+Les autres routes sont refusees par defaut; les endpoints Actuator sensibles
+restent desactives. La supervision n'est pas une route publique du Gateway.
+
+CONFIGURATION DU RESOURCE SERVER
+Obligatoire dans dev comme prod :
+KEYCLOAK_ISSUER_URI = issuer exact du realm, conforme au claim iss.
+KEYCLOAK_JWK_SET_URI = URL publique JWKS contenant les cles de signature.
+SUPPLIER_JWT_AUDIENCE = audience de la ressource Supplier attendue dans aud.
+Toutes ces valeurs restent vides dans .env.example jusqu'au contrat du groupe.
+On peut aussi fournir les proprietes supplier.security.* par Config Server.
+HTTP autorise en dev pour les essais locaux; HTTPS exige pour issuer/JWKS en prod.
+Les URL avec credentials, query ou fragment sont refusees. Aucune cle privee,
+aucun mot de passe utilisateur, aucune cle de signature symetrique n'est stocke.
+
+Le NimbusJwtDecoder charge les cles a la premiere verification (timeout connexion
+et lecture de 2 secondes), controle RS256, puis iss, exp, nbf, aud et sub non vide.
+exp et aud sont obligatoires. La tolerance temporelle standard Spring est de
+60 secondes; les tests utilisent des ecarts d'une heure, sans attente artificielle.
+Un demarrage ne prouve pas que Keycloak est joignable : le JWKS est charge a la
+demande. Une cle deja en cache peut permettre une verification pendant une panne;
+une signature invérifiable n'est jamais acceptee. La rotation doit etre testee
+avec le vrai Keycloak du groupe avant integration.
+
+KEYCLOAK_ROLES_CLIENT_ID vide : lire seulement realm_access.roles.
+Non vide : lire seulement resource_access[clientId].roles. Ne pas agreger les
+roles de tous les clients, qui pourraient avoir des significations differentes.
+SUPPLIER_ROLE_FOURNISSEUR, SUPPLIER_ROLE_PHARMACIEN,
+SUPPLIER_ROLE_ADMINISTRATEUR permettent d'adapter les noms du contrat.
+SUPPLIER_ID_CLAIM configure le claim UUID fournisseur signe. Ne choisir sub que
+si User Service garantit explicitement cette correspondance pour les donnees
+existantes. Ne jamais modifier des UUID historiques pour faire passer un token.
+
+ORDER_OAUTH_CLIENT_IDS, EMERGENCY_OAUTH_CLIENT_IDS, MONITORING_OAUTH_CLIENT_IDS :
+listes separees par virgules, vides par defaut (aucun client technique autorise).
+Pour un client reconnu comme technique, les roles humains ne donnent aucun droit
+supplementaire. Le role d'Order est limite a la gestion de ses commandes : pas
+d'ecriture des offres ni de supervision par defaut. Les scopes et les clients
+doivent etre attribues exclusivement par l'administration Keycloak.
+La signature valide authentifie le token; les listes/scopes autorisent l'appel.
+
+CORS ET GATEWAY
+SUPPLIER_CORS_ALLOWED_ORIGINS : liste d'origines exactes sans chemin ni slash final,
+vide par defaut. Pas de wildcard ni de cookies de session. Pour une architecture
+frontend -> Gateway de meme origine, aucune origine directe Supplier n'est
+necessaire; garder la politique CORS principale au Gateway et eviter des headers
+CORS dupliques. Si acces navigateur direct autorise, configurer explicitement son
+origine. Preflight OPTIONS autorise seulement si la politique CORS le permet;
+cela n'autorise pas une operation metier sans JWT.
+Headers acceptes : Authorization, Content-Type, Accept, If-Match.
+Headers exposes : ETag, Location. Les filtres de reecriture de phase 11 restent
+a valider au Gateway. Les routes internes reservations ne deviennent pas publiques.
+Le backend valide lui-meme les tokens meme si Gateway les valide aussi : un appel
+direct ou une erreur de routage ne doit pas contourner les controles de Supplier.
+
+SESSIONS ET ERREURS
+SecurityFilterChain filtre les requetes avant le controller. Elle autorise
+explicitement les routes/methodes de la matrice et refuse le reste.
+SessionCreationPolicy.STATELESS : pas de session HTTP d'authentification.
+Pas de form login, de Basic, de logout local, ni de cache de requete connectee.
+CSRF desactive parce que l'API utilise uniquement des Bearer fournis explicitement,
+pas des cookies de connexion. Reevaluer ce choix si le contrat introduit des cookies.
+401 : token absent/invalide/expire/non conforme, WWW-Authenticate: Bearer.
+403 : token valide mais droits insuffisants, UUID fournisseur signe invalide,
+ou tentative de modification d'une offre appartenant a un autre fournisseur.
+404 : objet introuvable sur une operation deja autorisee; pas de masquage arbitraire
+du controle de propriete existant. Les routes/methodes non autorisees sont bloquees
+avant le routage MVC et peuvent donc repondre 401/403 plutot que 404/405.
+409/412 et toutes les regles stock/version restent gerees par le metier existant.
+Les filtres produisent le meme ApiErrorDTO (timestamp/status/error/message/path).
+Ni JWT, ni details de validation/signature, ni stack trace ne sont retournes.
+Le handler technique ne journalise plus le contenu complet des exceptions.
+
+COMMUNICATIONS TECHNIQUES
+Order -> Supplier : obtenir un access token client_credentials pour un client
+confidentiel reserve au service Order; audience Supplier; scopes R/W selon l'appel.
+Order doit controler les droits de la pharmacie sur la commande avant cet appel.
+Emergency -> Supplier : client dedie, audience Supplier, supplier.offres.read
+seulement; aucune mutation du stock ou des reservations.
+Supplier -> Inventory : implementation optionnelle Client Credentials disponible.
+INVENTORY_OAUTH_ENABLED=true active un manager OAuth specifique et l'interceptor
+du SEUL client Feign Inventory. Aucune recopie du JWT utilisateur/context HTTP.
+INVENTORY_OAUTH_TOKEN_URI : endpoint token confirme par le responsable Keycloak.
+INVENTORY_OAUTH_CLIENT_ID : client confidentiel Supplier distinct du client humain.
+INVENTORY_OAUTH_CLIENT_SECRET : secret externe, jamais Git, rapport ou URL.
+INVENTORY_OAUTH_SCOPES : scopes dedies, proposition inventory.medicaments.read
+a confirmer avec Inventory. L'audience Inventory doit etre ajoutee au token par
+son mapper Keycloak; ce n'est pas l'audience Supplier.
+client_secret_basic et grant client_credentials; delais token 2 s / 2 s.
+Token reutilise en memoire et renouvele par le manager Spring avant expiration.
+Une erreur d'obtention de token arrete l'appel avec 503, sans envoi anonyme de
+remplacement. Le corps d'erreur OAuth distant n'est pas recopie dans l'exception.
+En prod le token endpoint exige HTTPS. Aucun OAuth client secret n'est necessaire
+pour simplement verifier les JWT entrants : Supplier utilise des cles publiques.
+Le module sortant reste desactive tant que le contrat Inventory n'est pas configure;
+cela ne rend pas un Inventory exigeant un token accessible avec succes sans token.
+Ne pas presenter un ancien appel Inventory local non authentifie comme une
+communication interservices securisee validee. Les erreurs distantes 401/403
+conservent le traitement Feign existant, qui les traduit en 502 de contrat distant.
+
+PREPARATION KEYCLOAK A REALISER PAR LE RESPONSABLE DU GROUPE
+- Confirmer issuer, realm, clients, audience(s), algorithme RS256 et endpoints HTTPS.
+- Faire correspondre les comptes Keycloak et les UUID User Service de facon fiable.
+- Configurer le claim fournisseur signe, non editable librement par les utilisateurs.
+- Confirmer roles realm OU roles client, et leurs noms exacts.
+- Declarer les scopes techniques et restreindre leur attribution aux clients dedies.
+- Desactiver les flux utilisateurs sur ces clients techniques et encadrer token exchange.
+- Donner aux tokens d'acces les audiences cibles necessaires, pas une audience globale.
+- Tester rotation, expiration, revocation et fin de vie des comptes de service.
+Supplier ne cree ni entite Utilisateur/Fournisseur, ni login, ni gestion de mots de
+passe. Aucun realm/serveur commun n'est cree sans les choix de l'equipe.
+
+COMMANDES DE VERIFICATION
+Depuis Backend/supplier-service, selectionner JAVA_HOME Java 17 puis :
+.\mvnw.cmd clean compile
+.\mvnw.cmd test
+.\mvnw.cmd spring-boot:run '-Dspring-boot.run.profiles=dev'
+La derniere commande exige MySQL ET les 3 parametres JWT fournis par l'equipe.
+dev importe .env; prod exige les valeurs dans l'environnement/Config Server.
+Ne pas recopier les valeurs synthetiques Surefire dans une configuration de production.
+Pour Config Server obligatoire : profil supplementaire config-client, comme phase 11.
+Utiliser des access tokens courts obtenus par le flux confirme, sans les coller
+dans Git, les logs, les captures partagees ou les commandes a historique permanent.
+Verifier health sans token, puis 401 sans token sur /api/offres, lecture autorisee
+avec un token pharmacien, 403 pour ecriture pharmacien, controle proprietaire et
+ETag avec un token fournisseur; tester ensuite Order avec son propre compte.
+
+VALIDATION ET LIMITES
+Voir PHASE12_RAPPORT.txt pour les resultats de la suite et des controles d'execution.
+Les anciens tests metier injectent des identites deja authentifiees SIMULEES.
+Les nouveaux tests JWT utilisent de vraies signatures RSA et le vrai decodeur,
+mais un issuer/endpoint JWKS SIMULE avec cles ephemeres en memoire.
+Les tests Client Credentials font de vraies requetes HTTP vers un token endpoint
+SIMULE. Aucun login ni token emis par un vrai Keycloak du groupe n'est annonce.
+Le contrat existant a ete signale par l'utilisateur; ses details sont demandes.
+La matrice proposee reste provisoire tant que cette correspondance n'est pas faite.
+
+REFERENCES OFFICIELLES
+https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html
+https://docs.spring.io/spring-security/reference/7.1/servlet/oauth2/client/authorized-clients.html
+https://www.keycloak.org/docs/latest/server_admin/index.html

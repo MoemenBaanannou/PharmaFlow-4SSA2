@@ -1,0 +1,78 @@
+Proposition de contrat REST Supplier vers Pharmacy Inventory
+
+STATUT : PROVISOIRE, A VALIDER ET A IMPLEMENTER PAR LE RESPONSABLE INVENTORY.
+Ce fichier ne décrit pas un endpoint déjà disponible.
+
+Constats au 30 novembre 2026
+
+La copie locale possède pharmacy-service et inventory-service, sans Controller,
+entité ou DTO métier. La révision distante 46ece09555a6234112289bd4e18ba9e8ab649287
+retire pharmacy-service et conserve inventory-service, toujours sans API métier.
+Cette révision configure inventory-service sur le port 8082, avec Java 17,
+Spring Boot 4.2.0 et Spring Cloud 2026.0.0. Le port est une configuration lue
+dans Git, pas la preuve d'un serveur ou d'un endpoint démarré.
+
+Supplier local conserve Java 17, Spring Boot 4.1.2 et Spring Cloud 2025.1.2.
+Les services communiquent par HTTP/JSON et peuvent utiliser des versions
+internes différentes si le contrat d'échange reste compatible.
+
+Requête proposée
+
+GET {INVENTORY_URL}{INVENTORY_MEDICAMENTS_PATH}/{id}
+Accept: application/json
+
+Le préfixe proposé est /api/medicaments. Il est configurable. id est un UUID
+du référentiel Inventory, par exemple 22222222-2222-4222-8222-222222222222.
+INVENTORY_URL désigne l'URL de base du service, sans le préfixe de route.
+Exemple local à confirmer : http://localhost:8082.
+
+Réponse de présence proposée
+
+HTTP 200
+Content-Type: application/json
+{"id":"22222222-2222-4222-8222-222222222222"}
+
+L'id retourné doit être celui demandé. Des champs supplémentaires sont permis
+et seront ignorés par Supplier, qui n'en a pas besoin pour cette vérification.
+Une réponse 204, un id absent/différent ou un JSON invalide ne confirme pas
+l'existence et bloque la création côté Supplier.
+
+Réponse d'absence proposée
+
+HTTP 404
+Content-Type: application/json
+{"code":"MEDICAMENT_INTROUVABLE","id":"22222222-2222-4222-8222-222222222222"}
+
+Ce code et cet id permettent de distinguer l'absence métier d'un 404 de route.
+Un 404 HTML, générique ou portant un autre id est traité par Supplier comme
+un contrat non conforme (502), et non comme une preuve d'absence du médicament.
+
+Autres situations
+
+Inventory 400 : Supplier 502, contrat de requête rejeté.
+Inventory 401 : Supplier 502, authentification interservices refusée.
+Inventory 403 : Supplier 502, accès interservices refusé.
+Inventory 408 ou 504 : Supplier 503, délai dépassé.
+Inventory 429 : Supplier 503, saturation.
+Inventory 500, 502, 503 ou autre 5xx : Supplier 503, indisponibilité distante.
+Connexion impossible ou timeout réseau : Supplier 503.
+Réponse invalide ou autre statut non prévu : Supplier 502.
+
+Ces erreurs n'autorisent jamais une création d'offre. Les corps d'erreur
+distants ne sont pas recopiés tels quels dans l'API publique Supplier.
+
+Questions à valider avec le responsable Inventory
+
+1. inventory-service est-il le propriétaire final du référentiel médicament ?
+2. Quels sont la route, le préfixe, l'URL locale et le nom Eureka définitifs ?
+3. Les deux structures JSON proposées et le code d'absence sont-ils acceptés ?
+4. Un médicament inactif doit-il être considéré comme absent ou seulement
+   interdit à la publication ? Le contrat actuel ne vérifie que l'existence.
+5. Quelle authentification de service à service sera nécessaire ? Aucun
+   jeton ou relais JWT n'est inventé dans la phase 7.
+6. Quels délais et règles de limitation de débit sont convenus ?
+7. Quelle règle empêche la suppression d'un médicament juste après une
+   vérification réussie ? Il n'existe aucune transaction distribuée ni clé
+   étrangère entre les bases Supplier et Inventory.
+
+Aucun fichier Inventory n'a été modifié et aucun message externe n'a été envoyé.

@@ -1,0 +1,1541 @@
+Rapport pédagogique de la phase 5 de Supplier Service
+
+Résultat vérifié
+
+La compilation propre et la suite globale réussissent : 46 tests exécutés,
+0 échec, 0 erreur et 0 test ignoré. La base utilisée est supplier_db sur
+MySQL 8.4.13, port 3307, avec le profil dev. Java 17 et Spring Boot 4.1.2
+sont conservés. Aucun controller, DTO, commit ou push n'a été créé.
+
+Cette phase développe les services internes du domaine. Elle ne termine pas
+encore les contrats HTTP, l'authentification JWT, OpenFeign ou RabbitMQ.
+Le code complet des quatorze fichiers Java créés ou modifiés figure à la fin
+de ce rapport, sans omission et sans aucun fichier contenant des secrets.
+
+Organisation du travail et fichiers concernés
+
+Le service des offres a été développé en premier, puis ses dix tests ont été
+exécutés avec succès. Le service des réservations et ses tests ont ensuite
+été développés. Après correction d'un problème de validation des proxies
+Hibernate, ses vingt et un tests ont réussi. La vérification globale inclut
+les quinze tests des phases précédentes, conservés sans modification.
+
+Huit fichiers Java de production ont été créés :
+- service/OffreProduitService.java
+- service/ReservationOffreService.java
+- service/ValidationMetier.java
+- service/ConcurrenceMetier.java
+- exception/BusinessException.java
+- exception/ResourceNotFoundException.java
+- exception/ConflitConcurrenceException.java
+- config/HorlogeConfig.java
+
+Quatre fichiers Java de test ont été créés :
+- service/SupportIntegrationService.java
+- service/OffreProduitServiceTests.java
+- service/HorlogeTestConfig.java
+- service/ReservationOffreServiceTests.java
+
+Deux fichiers existants ont été modifiés :
+- ReservationOffreRepository.java reçoit existsByOffre_Id(UUID).
+- ReservationOffre.java reçoit un champ technique version : Long avec
+  @Version et @Column(nullable = false). Aucun attribut existant n'est retiré.
+
+Les deux entités métier restent OffreProduit et ReservationOffre. Il n'existe
+aucune entité Fournisseur ou Catalogue. Les transitions de StatutReservation
+sont inchangées. Aucune dépendance ni version Maven n'est modifiée.
+
+Règles métier retenues
+
+Les deux choix suivants ont été explicitement confirmés par l'utilisateur :
+- La devise est figée dès qu'une réservation existe, quel que soit son statut.
+- quantiteDisponible désigne le stock libre, après déduction des réservations.
+
+Une offre doit avoir un prix strictement positif, une devise de trois lettres
+majuscules, des références externes obligatoires et un stock positif ou nul.
+Les contraintes déjà présentes dans les entités sont réutilisées avec Validator.
+La précision DECIMAL(19,4) est conservée ; aucune conversion monétaire ni
+aucun arrondi automatique supplémentaire n'est introduit.
+
+Le fournisseur transmis à une opération de modification doit correspondre
+au propriétaire de l'offre. Une version lue précédemment est obligatoire
+pour les modifications et suppressions. Cette version permet de refuser une
+commande basée sur un ancien état, notamment un ancien stock disponible.
+
+L'identité fournisseur passée aux services devra venir du JWT vérifié dans
+la future couche de sécurité. Comparer des UUID dans le service ne constitue
+pas encore une authentification et ne justifie pas de faire confiance à un
+UUID envoyé librement dans une future requête HTTP.
+
+Une offre possédant une réservation, même libérée ou expirée, ne peut pas
+être supprimée. Il faut la désactiver. Aucune réservation n'est supprimée
+par les opérations métier de cette phase.
+
+Rôle des annotations et des transactions
+
+@Service déclare un composant de logique métier découvert par Spring sous
+tn.pharmaflow.supplier_service. Les dépendances sont reçues dans l'unique
+constructeur : Spring fournit automatiquement les repositories, Validator
+et, pour les réservations, l'horloge. @Autowired n'est pas nécessaire sur
+ces constructeurs uniques.
+
+@Transactional(readOnly = true), au niveau des deux classes Service, définit
+le mode par défaut des consultations. C'est une indication transactionnelle,
+pas un mécanisme d'autorisation. Les méthodes qui écrivent portent leur propre
+@Transactional et utilisent donc une transaction de lecture/écriture.
+
+Une transaction assure que la réservation et le débit de stock sont validés
+ensemble. Un flush envoie les commandes SQL à MySQL, mais ne valide pas la
+transaction. Si une exception survient ensuite, les écritures déjà envoyées
+sont annulées par le rollback.
+
+Toutes les exceptions métier héritent de RuntimeException. Elles provoquent
+donc par défaut un rollback lorsqu'elles sortent d'une méthode transactionnelle.
+Les appels sont faits sur les beans Spring injectés afin de bénéficier du
+proxy transactionnel. Les petits helpers privés s'exécutent dans la transaction
+déjà ouverte par la méthode publique ; ils ne créent pas une transaction cachée.
+
+Références officielles :
+https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html
+https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html
+
+OffreProduitService et chacune de ses méthodes
+
+creerOffre(medicamentIdExterne, fournisseurUserId, prixUnitaire, devise,
+quantiteDisponible) construit l'entité, applique les validations existantes
+et l'enregistre. L'offre est active par son initialisation Java. La présence
+du UUID médicament est vérifiée localement ; son existence dans Inventory
+n'est pas encore contrôlée par OpenFeign dans cette phase.
+
+consulterOffre(id) vérifie que l'identifiant est fourni, puis cherche l'offre.
+Une absence produit ResourceNotFoundException. listerOffres() retourne toutes
+les offres. listerOffresFournisseur(fournisseurUserId), listerOffresActives()
+et rechercherParMedicament(medicamentIdExterne) délèguent les recherches aux
+repositories. Aucun de ces appels ne modifie le stock.
+
+modifierPrix(id, fournisseurUserId, version, prix) vérifie le propriétaire et
+la version, change le prix, puis valide et écrit l'offre. Un prix égal à zéro
+ou négatif est refusé. Les prix d'une commande déjà établie devront être
+conservés comme instantanés par Order ; Supplier ne réécrit aucune commande.
+
+modifierDevise(id, fournisseurUserId, version, devise) autorise le changement
+uniquement avant la première réservation. Fournir la devise déjà enregistrée
+est accepté, car cela ne change pas les conditions commerciales existantes.
+
+modifierQuantiteDisponible(id, fournisseurUserId, version, quantite) réalise
+une correction absolue du stock libre. La valeur doit être positive ou nulle.
+Elle n'est pas une quantité physique totale à laquelle il faudrait encore
+soustraire les réservations. La version évite d'écraser un débit intervenu
+depuis la dernière lecture de l'appelant. Un ajout de stock volontaire doit
+être calculé à partir d'une lecture récente de ce stock libre.
+
+activerOffre(...) et desactiverOffre(...) utilisent les mêmes contrôles.
+Désactiver interdit les nouvelles réservations ; cela ne supprime ni ne libère
+les réservations déjà acceptées. Une réservation encore valide peut toujours
+être confirmée : la désactivation n'annule pas rétroactivement la réservation.
+
+supprimerOffre(id, fournisseurUserId, version) refuse tout historique. En
+l'absence d'historique, elle supprime et force l'écriture SQL. La clé étrangère
+locale constitue une protection supplémentaire si une réservation apparaît
+pendant une tentative concurrente de suppression.
+
+offreModifiable(...) est le helper privé commun au contrôle de propriétaire
+et de version. modifier(...) centralise le changement, la validation et la
+persistance. Consumer<OffreProduit> représente le petit changement à appliquer,
+ce qui évite de recopier ces contrôles dans chaque opération.
+
+ReservationOffreService et chacune de ses méthodes
+
+creerReservation(offreId, commandeIdExterne, quantite, cleIdempotence, expireLe)
+vérifie d'abord les paramètres obligatoires. La quantité doit être strictement
+positive et la clé doit contenir 1 à 128 caractères non tous blancs. La clé
+reste opaque : elle n'est pas automatiquement convertie ou trimée.
+
+La recherche par clé précède les nouveaux contrôles de disponibilité et de
+date. Si la clé existe, le contenu doit correspondre à la même offre, la
+même commande, la même quantité et la même expiration. La réservation
+existante est alors retournée, sans débit supplémentaire, même si son état
+est désormais LIBEREE ou si son ancienne échéance est passée. Une clé réutilisée
+avec un autre contenu produit CLE_IDEMPOTENCE_REUTILISEE.
+
+Les dates sont normalisées à la microseconde, conformément à DATETIME(6).
+Cela évite qu'une répétition avec des nanosecondes soit considérée comme une
+autre demande après son passage dans MySQL.
+
+Pour une nouvelle clé, l'échéance doit être future, l'offre doit exister et
+être active, puis le stock doit suffire. Le service diminue le stock libre et
+enregistre la réservation ACTIVE dans la même transaction. La contrainte
+unique en base protège également les créations simultanées sur la même clé.
+
+consulterReservation(id) signale explicitement une absence.
+listerReservations() retourne les réservations internes.
+rechercherParCommande(commandeIdExterne) recherche une référence externe, sans
+accéder directement à la base Order. rechercherParOffre(offreId) vérifie
+l'existence de l'offre locale puis retourne ses réservations.
+
+libererReservation(id) restitue la quantité seulement si la réservation est
+encore ACTIVE. Avant son échéance, elle devient LIBEREE ; après ou exactement
+à l'échéance, elle devient EXPIREE. Une nouvelle libération de LIBEREE ou
+EXPIREE retourne l'état existant sans ajouter de stock. Une CONFIRMEE est
+refusée et reste confirmée.
+
+confirmerReservation(id) accepte une ACTIVE dont l'échéance n'est pas passée.
+Elle passe à CONFIRMEE sans nouveau débit : les unités ont déjà été retirées
+du stock libre lors de la création. Répéter la confirmation est sans effet.
+Une LIBEREE ou EXPIREE n'est pas confirmable. Si une ACTIVE a dépassé sa date,
+la confirmation est refusée et ne modifie rien ; traiterReservationsExpirees()
+ou une libération tardive effectuera la restitution.
+
+traiterReservationsExpirees() recherche les ACTIVE telles que expireLe <=
+l'heure UTC courante, les passe à EXPIREE et restitue leurs quantités. La
+méthode retourne le nombre traité. Une deuxième exécution ne restitue rien
+une deuxième fois. Le lot entier est transactionnel : un conflit entraîne
+le rollback du lot, qui pourra être repris. Aucun scheduler n'est ajouté :
+le traitement doit être appelé explicitement dans cette phase.
+
+restituer(...) centralise le changement d'état et l'ajout de stock.
+Math.addExact empêche un dépassement de capacité Integer : la transaction
+échoue avec STOCK_TROP_ELEVE, plutôt que de produire une quantité négative.
+maintenant() lit l'horloge injectée et normalise sa précision.
+
+Exemple concret
+
+Une offre possède 100 unités libres. La première pharmacie réserve 20 unités :
+le stock devient 80. La deuxième réserve 30 unités : il devient 50. Les deux
+réservations référencent la même offre avec des UUID de réservation différents.
+Libérer les 20 unités donnerait 70 ; répéter cette libération laisserait 70.
+Si la seconde réservation reste ACTIVE puis expire, sa restitution de 30
+ramènerait le stock à 100. Si elle est confirmée, ces 30 unités ne sont pas
+restituées par le traitement d'expiration.
+
+Concurrence et idempotence
+
+@Version sur OffreProduit protège les écritures de stock : l'UPDATE inclut
+la version lue. Deux transactions peuvent lire 100 unités, mais elles ne
+peuvent pas toutes les deux valider une modification basée sur la même version.
+La vérification métier du stock et le débit sont dans la même transaction.
+Le conflit est détecté au flush et transformé en ConflitConcurrenceException.
+
+@Version seul n'effectue donc pas toute la logique : il faut aussi les
+contrôles, la transaction, les contraintes SQL, la détection de l'échec et
+une politique de nouvelle tentative. Ici, le conflit est explicite : pas de
+réessai automatique qui pourrait réappliquer aveuglément une correction
+absolue de stock fondée sur un ancien état.
+
+Le champ technique version ajouté à ReservationOffre protège les changements
+de statut. Il est nécessaire car confirmer ne modifie pas le stock de l'offre.
+Sans protection supplémentaire du statut, une libération concurrente pourrait
+écraser une confirmation lue auparavant. Ce champ est géré par Hibernate ;
+il n'a pas de setter et ne modifie pas les transitions autorisées.
+
+Si deux demandes portent simultanément la même clé, une seule peut être
+enregistrée. La perdante peut recevoir un conflit, y compris pour le doublon
+SQL MySQL 1062. Toute sa transaction, donc son éventuel débit, est annulée.
+L'appelant réessaie ensuite la même demande avec la même clé dans une nouvelle
+transaction : la réservation existante est retrouvée. Le code ne tente pas
+de relire la clé dans une transaction SQL déjà en échec.
+
+Référence officielle sur le verrouillage optimiste :
+https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/Version.html
+
+Exceptions et helpers
+
+BusinessException porte un code stable et un message. Elle n'est pas encore
+convertie en réponse HTTP : ce rôle appartiendra au futur gestionnaire des
+controllers. ResourceNotFoundException spécialise une ressource absente.
+ConflitConcurrenceException représente une version dépassée ou une collision
+transactionnelle ; l'appelant doit relire puis réessayer si la demande reste
+pertinente.
+
+Les autres codes signalent notamment DONNEES_INVALIDES, ACCES_INTERDIT,
+DEVISE_FIGEE, HISTORIQUE_RESERVATIONS, OFFRE_INACTIVE, STOCK_INSUFFISANT,
+CLE_IDEMPOTENCE_REUTILISEE, EXPIRATION_INVALIDE, RESERVATION_CONFIRMEE,
+STATUT_INCOMPATIBLE, RESERVATION_EXPIREE, STOCK_TROP_ELEVE et
+INTEGRITE_RESERVATION.
+
+ValidationMetier.requis(...) vérifie un paramètre obligatoire.
+ValidationMetier.verifier(...) réutilise les annotations des entités et
+regroupe leurs violations dans une exception métier. Hibernate.unproxy(...)
+permet de valider les champs de l'objet réel si une relation LAZY a fourni
+un proxy. ConcurrenceMetier.executer(...) centralise la traduction des échecs
+de concurrence Spring/JPA, y compris des collisions SQL transitoires.
+
+HorlogeConfig utilise @Configuration pour déclarer la configuration Spring et
+@Bean pour fournir Clock.systemUTC(). Le service lit cette horloge plutôt
+que d'appeler directement l'heure système partout. Aucun secret n'est requis.
+
+Tests et problème rencontré
+
+Les nouveaux tests n'utilisent ni H2 ni mocks de repositories. Ils exécutent
+les vrais services proxifiés et les vrais repositories sur MySQL, profil dev.
+
+SupportIntegrationService fournit les fixtures et leurs identifiants. Les
+appels de services peuvent réellement committer ou annuler leurs transactions,
+ce qui permet de relire la base après une erreur et vérifier le stock durable.
+@AfterEach retire uniquement les offres créées par le test et leurs réservations,
+par les repositories de nettoyage. Ce nettoyage de fixtures ne constitue pas
+une opération métier de suppression d'historique. La base dev utilisée était
+vide avant et après cette suite ; le traitement global d'expiration est testé
+sur cette base dédiée au développement.
+
+OffreProduitServiceTests couvre dix scénarios : création/consultation, données
+invalides, absence, listes/recherches, modifications/activité, rollback d'une
+modification invalide, autre fournisseur, version dépassée, historique/devise
+et suppression autorisée.
+
+ReservationOffreServiceTests couvre vingt et un scénarios :
+1. Réservations de 20 et 30 et stock restant à 50.
+2. Réservation exactement égale au stock.
+3. Offre ou réservation absente.
+4. Offre inactive.
+5. Stock insuffisant sans débit.
+6. Quantités nulles/négatives/zéro et clés invalides.
+7. Nouvelle réservation déjà expirée.
+8. Même clé, même contenu, y compris après libération et après échéance.
+9. Même clé avec autre contenu.
+10. Double libération et conservation de la ligne d'historique.
+11. Confirmation idempotente et interdiction de libérer une confirmée.
+12. Expiration à l'instant exact, puis répétition sans double restitution.
+13. Libération tardive qui devient une expiration.
+14. Restitution correcte d'un lot de deux réservations.
+15. Correction de stock fondée sur une ancienne version refusée.
+16. Débordement Integer refusé sans changement de statut.
+17. Deux réservations concurrentes de 80 sur un stock de 100.
+18. Deux libérations concurrentes.
+19. Confirmation et libération concurrentes.
+20. Même clé concurrente sur deux offres et rollback du débit perdant.
+21. Même demande concurrente puis relecture idempotente.
+
+Les tests concurrents utilisent deux threads et deux transactions MySQL. Une
+CyclicBarrier garantit que les deux transactions ont lu les anciennes versions
+avant leurs écritures. Le gagnant n'est pas imposé, mais les invariants de
+stock et de statut sont vérifiés. Les délais maximums évitent des tests bloqués.
+Les transactions programmatiques TransactionTemplate servent à organiser ces
+tests ; les services de production utilisent les annotations @Transactional.
+
+HorlogeTestConfig utilise @TestConfiguration, @Bean et @Primary pour injecter
+une horloge de test contrôlée. @BeforeEach réinitialise sa référence au
+30 novembre 2026 à 12:00 UTC, une valeur de test et non l'heure réelle. Le temps
+avance par Duration, sans pause artificielle. AtomicReference permet sa lecture
+depuis les threads des tests. @SpringBootTest charge l'application réelle et
+@ActiveProfiles("dev") conserve la configuration de développement.
+
+Le premier essai ciblé des réservations a exécuté 21 tests avec 5 erreurs :
+la validation directe d'un proxy d'offre lisait des champs nulls. Le helper
+ValidationMetier a été corrigé avec Hibernate.unproxy. Aucune contrainte et
+aucun test n'a été supprimé pour obtenir le succès. Le second essai ciblé a
+réussi les 21 tests ; la suite globale a ensuite réussi les 46 tests.
+
+Commandes exécutées depuis Backend/supplier-service
+
+$env:JAVA_HOME = 'C:\Users\RAYEN\.jdks\corretto-17.0.15'
+.\mvnw.cmd '-Dtest=OffreProduitServiceTests' test
+.\mvnw.cmd compile
+.\mvnw.cmd '-Dtest=ReservationOffreServiceTests' test
+.\mvnw.cmd clean compile
+.\mvnw.cmd test
+git diff --check
+
+Le test ciblé des réservations a été relancé après correction. Les commandes
+Maven ont été enregistrées dans des journaux temporaires hors du dépôt.
+Le nom réel du Wrapper est .\mvnw.cmd.
+
+Résultats de la vérification globale
+
+Compilation : BUILD SUCCESS, 14 classes Java de production, cible Java 17.
+EntitesJpaTests : 6 tests, 0 échec, 0 erreur, 0 ignoré.
+RepositoriesJpaTests : 8 tests, 0 échec, 0 erreur, 0 ignoré.
+OffreProduitServiceTests : 10 tests, 0 échec, 0 erreur, 0 ignoré.
+ReservationOffreServiceTests : 21 tests, 0 échec, 0 erreur, 0 ignoré.
+SupplierServiceApplicationTests : 1 test, 0 échec, 0 erreur, 0 ignoré.
+TOTAL : 46 tests, 0 échec, 0 erreur, 0 ignoré. BUILD SUCCESS.
+
+MySQL vérifié : 8.4.13, port 3307, supplier_db.
+offre_produit : 0 ligne après nettoyage.
+reservation_offre : 0 ligne après nettoyage.
+Nouvelle colonne reservation_offre.version : BIGINT NOT NULL.
+Les trois anciens fichiers de tests ont des empreintes SHA-256 inchangées.
+Le pom.xml, le Wrapper et les règles d'exclusion Git sont conservés.
+
+Points à clarifier avec l'équipe
+
+ORDER ET COMMANDEANNULEE : faut-il accepter cet événement après confirmation ?
+Avec les transitions imposées actuellement, CONFIRMEE ne peut pas devenir
+LIBEREE. Le service refuse cette libération et ne remet pas de stock. Il faut
+définir collectivement une compensation après confirmation, ou garantir que
+CommandeAnnulee ne demande de libération que pour une réservation ACTIVE.
+Aucun consumer RabbitMQ ni changement de transition n'est introduit ici.
+
+Order doit aussi confirmer l'instantané prix/devise, le contenu stable associé
+à une clé d'idempotence et l'interprétation UTC de expireLe. Les clés doivent
+rester identiques lors des nouvelles tentatives d'une même demande.
+
+Les futurs controllers devront mapper des DTO dans une transaction adaptée,
+sans sérialiser directement les entités ni leurs relations LAZY. Dans cette
+phase les retours d'entités sont réservés aux appels Java internes ; aucun
+endpoint HTTP ne les expose.
+
+L'appel Inventory, les événements OffreModifiee, l'outbox transactionnelle,
+l'authentification et la planification automatique des expirations restent
+des étapes d'intégration futures. Le succès de la phase 5 ne signifie pas
+que ces fonctionnalités ont été réalisées ou testées.
+
+Code complet des fichiers créés et modifiés
+
+
+src/main/java/tn/pharmaflow/supplier_service/service/OffreProduitService.java
+```java
+package tn.pharmaflow.supplier_service.service;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+import jakarta.validation.Validator;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.exception.BusinessException;
+import tn.pharmaflow.supplier_service.exception.ConflitConcurrenceException;
+import tn.pharmaflow.supplier_service.exception.ResourceNotFoundException;
+import tn.pharmaflow.supplier_service.repository.OffreProduitRepository;
+import tn.pharmaflow.supplier_service.repository.ReservationOffreRepository;
+
+@Service
+@Transactional(readOnly = true)
+public class OffreProduitService {
+    private final OffreProduitRepository offres;
+    private final ReservationOffreRepository reservations;
+    private final Validator validator;
+
+    public OffreProduitService(OffreProduitRepository offres,
+            ReservationOffreRepository reservations, Validator validator) {
+        this.offres = offres;
+        this.reservations = reservations;
+        this.validator = validator;
+    }
+
+    @Transactional
+    public OffreProduit creerOffre(UUID medicamentIdExterne, UUID fournisseurUserId,
+            BigDecimal prixUnitaire, String devise, Integer quantiteDisponible) {
+        OffreProduit offre = new OffreProduit(medicamentIdExterne, fournisseurUserId,
+                prixUnitaire, devise, quantiteDisponible);
+        ValidationMetier.verifier(validator, offre);
+        return ConcurrenceMetier.executer(() -> offres.saveAndFlush(offre));
+    }
+
+    public OffreProduit consulterOffre(UUID id) {
+        ValidationMetier.requis(id, "id");
+        return offres.findById(id).orElseThrow(() -> new ResourceNotFoundException("Offre", id));
+    }
+
+    public List<OffreProduit> listerOffres() {
+        return offres.findAll();
+    }
+
+    public List<OffreProduit> listerOffresFournisseur(UUID fournisseurUserId) {
+        return offres.findByFournisseurUserId(ValidationMetier.requis(fournisseurUserId, "fournisseurUserId"));
+    }
+
+    public List<OffreProduit> listerOffresActives() {
+        return offres.findByActiveTrue();
+    }
+
+    public List<OffreProduit> rechercherParMedicament(UUID medicamentIdExterne) {
+        return offres.findByMedicamentIdExterne(ValidationMetier.requis(medicamentIdExterne, "medicamentIdExterne"));
+    }
+
+    @Transactional
+    public OffreProduit modifierPrix(UUID id, UUID fournisseurUserId, Long version, BigDecimal prix) {
+        return modifier(id, fournisseurUserId, version, offre -> offre.setPrixUnitaire(prix));
+    }
+
+    @Transactional
+    public OffreProduit modifierDevise(UUID id, UUID fournisseurUserId, Long version, String devise) {
+        return modifier(id, fournisseurUserId, version, offre -> {
+            if (!Objects.equals(offre.getDevise(), devise) && reservations.existsByOffre_Id(id)) {
+                throw new BusinessException("DEVISE_FIGEE", "La devise est figee apres la premiere reservation.");
+            }
+            offre.setDevise(devise);
+        });
+    }
+
+    @Transactional
+    public OffreProduit modifierQuantiteDisponible(UUID id, UUID fournisseurUserId, Long version, Integer quantite) {
+        return modifier(id, fournisseurUserId, version, offre -> offre.setQuantiteDisponible(quantite));
+    }
+
+    @Transactional
+    public OffreProduit activerOffre(UUID id, UUID fournisseurUserId, Long version) {
+        return modifier(id, fournisseurUserId, version, offre -> offre.setActive(true));
+    }
+
+    @Transactional
+    public OffreProduit desactiverOffre(UUID id, UUID fournisseurUserId, Long version) {
+        return modifier(id, fournisseurUserId, version, offre -> offre.setActive(false));
+    }
+
+    @Transactional
+    public void supprimerOffre(UUID id, UUID fournisseurUserId, Long version) {
+        OffreProduit offre = offreModifiable(id, fournisseurUserId, version);
+        if (reservations.existsByOffre_Id(id)) {
+            throw new BusinessException("HISTORIQUE_RESERVATIONS", "Desactiver cette offre pour conserver ses reservations.");
+        }
+        try {
+            ConcurrenceMetier.executer(() -> {
+                offres.delete(offre);
+                offres.flush();
+                return null;
+            });
+        } catch (DataIntegrityViolationException exception) {
+            throw new BusinessException("HISTORIQUE_RESERVATIONS", "Une reservation empeche la suppression.", exception);
+        }
+    }
+
+    private OffreProduit modifier(UUID id, UUID fournisseurUserId, Long version, Consumer<OffreProduit> changement) {
+        OffreProduit offre = offreModifiable(id, fournisseurUserId, version);
+        changement.accept(offre);
+        ValidationMetier.verifier(validator, offre);
+        return ConcurrenceMetier.executer(() -> offres.saveAndFlush(offre));
+    }
+
+    private OffreProduit offreModifiable(UUID id, UUID fournisseurUserId, Long version) {
+        ValidationMetier.requis(fournisseurUserId, "fournisseurUserId");
+        ValidationMetier.requis(version, "version");
+        OffreProduit offre = consulterOffre(id);
+        if (!offre.getFournisseurUserId().equals(fournisseurUserId)) {
+            throw new BusinessException("ACCES_INTERDIT", "Cette offre appartient a un autre fournisseur.");
+        }
+        if (!offre.getVersion().equals(version)) {
+            throw new ConflitConcurrenceException();
+        }
+        return offre;
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/service/ReservationOffreService.java
+```java
+package tn.pharmaflow.supplier_service.service;
+
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.UUID;
+
+import jakarta.validation.Validator;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.entity.ReservationOffre;
+import tn.pharmaflow.supplier_service.enums.StatutReservation;
+import tn.pharmaflow.supplier_service.exception.BusinessException;
+import tn.pharmaflow.supplier_service.exception.ConflitConcurrenceException;
+import tn.pharmaflow.supplier_service.exception.ResourceNotFoundException;
+import tn.pharmaflow.supplier_service.repository.OffreProduitRepository;
+import tn.pharmaflow.supplier_service.repository.ReservationOffreRepository;
+
+@Service
+@Transactional(readOnly = true)
+public class ReservationOffreService {
+    private final OffreProduitRepository offres;
+    private final ReservationOffreRepository reservations;
+    private final Validator validator;
+    private final Clock horloge;
+
+    public ReservationOffreService(OffreProduitRepository offres,
+            ReservationOffreRepository reservations, Validator validator, Clock horloge) {
+        this.offres = offres;
+        this.reservations = reservations;
+        this.validator = validator;
+        this.horloge = horloge;
+    }
+
+    @Transactional
+    public ReservationOffre creerReservation(UUID offreId, UUID commandeIdExterne,
+            Integer quantite, String cleIdempotence, LocalDateTime expireLe) {
+        ValidationMetier.requis(offreId, "offreId");
+        ValidationMetier.requis(commandeIdExterne, "commandeIdExterne");
+        ValidationMetier.requis(expireLe, "expireLe");
+        if (quantite == null || quantite <= 0) {
+            throw new BusinessException("DONNEES_INVALIDES", "La quantite doit etre strictement positive.");
+        }
+        if (cleIdempotence == null || cleIdempotence.isBlank() || cleIdempotence.length() > 128) {
+            throw new BusinessException("DONNEES_INVALIDES", "La cle d'idempotence est obligatoire (128 caracteres maximum).");
+        }
+        LocalDateTime expiration = expireLe.truncatedTo(ChronoUnit.MICROS);
+        var existante = reservations.findByCleIdempotence(cleIdempotence);
+        if (existante.isPresent()) {
+            ReservationOffre reservation = existante.get();
+            if (!reservation.getOffre().getId().equals(offreId)
+                    || !reservation.getCommandeIdExterne().equals(commandeIdExterne)
+                    || !reservation.getQuantite().equals(quantite)
+                    || !reservation.getExpireLe().equals(expiration)) {
+                throw new BusinessException("CLE_IDEMPOTENCE_REUTILISEE", "Cette cle correspond a une autre demande.");
+            }
+            return reservation;
+        }
+        if (!expiration.isAfter(maintenant())) {
+            throw new BusinessException("EXPIRATION_INVALIDE", "L'expiration doit etre dans le futur.");
+        }
+        OffreProduit offre = offres.findById(offreId)
+                .orElseThrow(() -> new ResourceNotFoundException("Offre", offreId));
+        if (!Boolean.TRUE.equals(offre.getActive())) {
+            throw new BusinessException("OFFRE_INACTIVE", "Cette offre ne peut pas recevoir de nouvelle reservation.");
+        }
+        if (offre.getQuantiteDisponible() < quantite) {
+            throw new BusinessException("STOCK_INSUFFISANT", "La quantite disponible est insuffisante.");
+        }
+        ReservationOffre reservation = new ReservationOffre(offre, commandeIdExterne,
+                quantite, cleIdempotence, expiration);
+        ValidationMetier.verifier(validator, reservation);
+        offre.setQuantiteDisponible(offre.getQuantiteDisponible() - quantite);
+        try {
+            return ConcurrenceMetier.executer(() -> {
+                offres.saveAndFlush(offre);
+                return reservations.saveAndFlush(reservation);
+            });
+        } catch (DataIntegrityViolationException exception) {
+            Throwable cause = exception.getMostSpecificCause();
+            if (cause instanceof SQLException sql && sql.getErrorCode() == 1062
+                    && sql.getMessage().contains("uk_reservation_cle_idempotence")) {
+                // La transaction est annulee; une nouvelle tentative relira la cle.
+                throw new ConflitConcurrenceException(exception);
+            }
+            throw new BusinessException("INTEGRITE_RESERVATION", "La reservation n'a pas pu etre enregistree.", exception);
+        }
+    }
+
+    public ReservationOffre consulterReservation(UUID id) {
+        ValidationMetier.requis(id, "id");
+        return reservations.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Reservation", id));
+    }
+
+    public List<ReservationOffre> listerReservations() {
+        return reservations.findAll();
+    }
+
+    public List<ReservationOffre> rechercherParCommande(UUID commandeIdExterne) {
+        return reservations.findByCommandeIdExterne(ValidationMetier.requis(commandeIdExterne, "commandeIdExterne"));
+    }
+
+    public List<ReservationOffre> rechercherParOffre(UUID offreId) {
+        ValidationMetier.requis(offreId, "offreId");
+        if (!offres.existsById(offreId)) {
+            throw new ResourceNotFoundException("Offre", offreId);
+        }
+        return reservations.findByOffre_Id(offreId);
+    }
+
+    @Transactional
+    public ReservationOffre libererReservation(UUID id) {
+        ReservationOffre reservation = consulterReservation(id);
+        if (reservation.getStatut() == StatutReservation.LIBEREE
+                || reservation.getStatut() == StatutReservation.EXPIREE) {
+            return reservation;
+        }
+        if (reservation.getStatut() == StatutReservation.CONFIRMEE) {
+            throw new BusinessException("RESERVATION_CONFIRMEE", "Une reservation confirmee ne peut pas etre liberee par cette operation.");
+        }
+        StatutReservation cible = reservation.getExpireLe().isAfter(maintenant())
+                ? StatutReservation.LIBEREE : StatutReservation.EXPIREE;
+        return restituer(reservation, cible);
+    }
+
+    @Transactional
+    public ReservationOffre confirmerReservation(UUID id) {
+        ReservationOffre reservation = consulterReservation(id);
+        if (reservation.getStatut() == StatutReservation.CONFIRMEE) {
+            return reservation;
+        }
+        if (reservation.getStatut() != StatutReservation.ACTIVE) {
+            throw new BusinessException("STATUT_INCOMPATIBLE", "Seule une reservation active peut etre confirmee.");
+        }
+        if (!reservation.getExpireLe().isAfter(maintenant())) {
+            throw new BusinessException("RESERVATION_EXPIREE", "L'echeance est depassee; traiter les expirations avant de poursuivre.");
+        }
+        reservation.changerStatut(StatutReservation.CONFIRMEE);
+        return ConcurrenceMetier.executer(() -> reservations.saveAndFlush(reservation));
+    }
+
+    @Transactional
+    public int traiterReservationsExpirees() {
+        List<ReservationOffre> expirees = reservations.findByStatutAndExpireLeLessThanEqual(
+                StatutReservation.ACTIVE, maintenant());
+        for (ReservationOffre reservation : expirees) {
+            restituer(reservation, StatutReservation.EXPIREE);
+        }
+        return expirees.size();
+    }
+
+    private ReservationOffre restituer(ReservationOffre reservation, StatutReservation cible) {
+        OffreProduit offre = reservation.getOffre();
+        try {
+            offre.setQuantiteDisponible(Math.addExact(offre.getQuantiteDisponible(), reservation.getQuantite()));
+        } catch (ArithmeticException exception) {
+            throw new BusinessException("STOCK_TROP_ELEVE", "La restitution depasserait la capacite du stock entier.", exception);
+        }
+        reservation.changerStatut(cible);
+        ValidationMetier.verifier(validator, offre);
+        return ConcurrenceMetier.executer(() -> {
+            offres.saveAndFlush(offre);
+            return reservations.saveAndFlush(reservation);
+        });
+    }
+
+    private LocalDateTime maintenant() {
+        return LocalDateTime.now(horloge).truncatedTo(ChronoUnit.MICROS);
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/service/ValidationMetier.java
+```java
+package tn.pharmaflow.supplier_service.service;
+
+import java.util.stream.Collectors;
+
+import jakarta.validation.Validator;
+import org.hibernate.Hibernate;
+import tn.pharmaflow.supplier_service.exception.BusinessException;
+
+final class ValidationMetier {
+    private ValidationMetier() {
+    }
+
+    static <T> T requis(T valeur, String nom) {
+        if (valeur == null) {
+            throw new BusinessException("DONNEES_INVALIDES", nom + " est obligatoire");
+        }
+        return valeur;
+    }
+
+    static <T> void verifier(Validator validator, T entite) {
+        // Les contraintes portent sur les champs de l'entite, pas sur ceux du proxy LAZY.
+        var violations = validator.validate(Hibernate.unproxy(entite));
+        if (!violations.isEmpty()) {
+            String message = violations.stream()
+                    .map(v -> v.getPropertyPath() + " : " + v.getMessage())
+                    .sorted().collect(Collectors.joining("; "));
+            throw new BusinessException("DONNEES_INVALIDES", message);
+        }
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/service/ConcurrenceMetier.java
+```java
+package tn.pharmaflow.supplier_service.service;
+
+import java.util.function.Supplier;
+
+import jakarta.persistence.OptimisticLockException;
+import org.springframework.dao.ConcurrencyFailureException;
+import tn.pharmaflow.supplier_service.exception.ConflitConcurrenceException;
+
+final class ConcurrenceMetier {
+    private ConcurrenceMetier() {
+    }
+
+    static <T> T executer(Supplier<T> operation) {
+        try {
+            return operation.get();
+        } catch (ConcurrencyFailureException | OptimisticLockException exception) {
+            throw new ConflitConcurrenceException(exception);
+        }
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/exception/BusinessException.java
+```java
+package tn.pharmaflow.supplier_service.exception;
+
+public class BusinessException extends RuntimeException {
+    private final String code;
+
+    public BusinessException(String code, String message) {
+        super(message);
+        this.code = code;
+    }
+
+    public BusinessException(String code, String message, Throwable cause) {
+        super(message, cause);
+        this.code = code;
+    }
+
+    public String getCode() {
+        return code;
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/exception/ResourceNotFoundException.java
+```java
+package tn.pharmaflow.supplier_service.exception;
+
+import java.util.UUID;
+
+public class ResourceNotFoundException extends BusinessException {
+    public ResourceNotFoundException(String ressource, UUID id) {
+        super("RESSOURCE_INTROUVABLE", ressource + " introuvable : " + id);
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/exception/ConflitConcurrenceException.java
+```java
+package tn.pharmaflow.supplier_service.exception;
+
+public class ConflitConcurrenceException extends BusinessException {
+    public ConflitConcurrenceException() {
+        super("CONFLIT_CONCURRENCE", "Les donnees ont change. Relire puis reessayer la demande.");
+    }
+
+    public ConflitConcurrenceException(Throwable cause) {
+        super("CONFLIT_CONCURRENCE", "Les donnees ont change. Relire puis reessayer la demande.", cause);
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/config/HorlogeConfig.java
+```java
+package tn.pharmaflow.supplier_service.config;
+
+import java.time.Clock;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration(proxyBeanMethods = false)
+public class HorlogeConfig {
+    @Bean
+    public Clock horlogeMetier() {
+        return Clock.systemUTC();
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/entity/ReservationOffre.java
+```java
+package tn.pharmaflow.supplier_service.entity;
+
+import java.time.LocalDateTime;
+import java.util.Objects;
+import java.util.UUID;
+
+import jakarta.persistence.CheckConstraint;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.ForeignKey;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+import jakarta.persistence.Version;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import tn.pharmaflow.supplier_service.enums.StatutReservation;
+
+@Entity
+@Table(name = "reservation_offre",
+        uniqueConstraints = @UniqueConstraint(name = "uk_reservation_cle_idempotence",
+                columnNames = "cle_idempotence"),
+        check = @CheckConstraint(name = "ck_reservation_quantite_positive", constraint = "quantite > 0"))
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class ReservationOffre {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @NotNull
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "offre_id", nullable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_reservation_offre"))
+    private OffreProduit offre;
+
+    @NotNull
+    @Column(name = "commande_id_externe", nullable = false, updatable = false)
+    private UUID commandeIdExterne;
+
+    @NotNull
+    @Positive
+    @Column(name = "quantite", nullable = false)
+    private Integer quantite;
+
+    @NotNull
+    @Enumerated(EnumType.STRING)
+    @Column(name = "statut", nullable = false, length = 16)
+    private StatutReservation statut = StatutReservation.ACTIVE;
+
+    @NotBlank
+    @Size(max = 128)
+    @Column(name = "cle_idempotence", nullable = false, updatable = false,
+            columnDefinition = "varchar(128) COLLATE utf8mb4_0900_bin")
+    private String cleIdempotence;
+
+    @NotNull
+    @Column(name = "expire_le", nullable = false)
+    private LocalDateTime expireLe;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
+    public ReservationOffre(OffreProduit offre, UUID commandeIdExterne,
+            Integer quantite, String cleIdempotence, LocalDateTime expireLe) {
+        this.offre = Objects.requireNonNull(offre, "Une reservation doit appartenir a une offre");
+        this.commandeIdExterne = commandeIdExterne;
+        this.quantite = quantite;
+        this.cleIdempotence = cleIdempotence;
+        this.expireLe = expireLe;
+        offre.ajouterReservation(this);
+    }
+
+    public void changerStatut(StatutReservation nouveauStatut) {
+        if (!statut.peutTransitionnerVers(nouveauStatut)) {
+            throw new IllegalStateException("Transition de reservation interdite : "
+                    + statut + " -> " + nouveauStatut);
+        }
+        statut = nouveauStatut;
+    }
+}
+
+```
+
+src/main/java/tn/pharmaflow/supplier_service/repository/ReservationOffreRepository.java
+```java
+package tn.pharmaflow.supplier_service.repository;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import tn.pharmaflow.supplier_service.entity.ReservationOffre;
+import tn.pharmaflow.supplier_service.enums.StatutReservation;
+
+public interface ReservationOffreRepository extends JpaRepository<ReservationOffre, UUID> {
+
+    List<ReservationOffre> findByOffre_Id(UUID offreId);
+
+    boolean existsByOffre_Id(UUID offreId);
+
+    List<ReservationOffre> findByCommandeIdExterne(UUID commandeIdExterne);
+
+    Optional<ReservationOffre> findByCleIdempotence(String cleIdempotence);
+
+    boolean existsByCleIdempotence(String cleIdempotence);
+
+    List<ReservationOffre> findByStatut(StatutReservation statut);
+
+    List<ReservationOffre> findByStatutAndExpireLeLessThanEqual(
+            StatutReservation statut, LocalDateTime dateLimite);
+}
+
+```
+
+src/test/java/tn/pharmaflow/supplier_service/service/SupportIntegrationService.java
+```java
+package tn.pharmaflow.supplier_service.service;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.AfterEach;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.repository.OffreProduitRepository;
+import tn.pharmaflow.supplier_service.repository.ReservationOffreRepository;
+
+@SpringBootTest
+@ActiveProfiles("dev")
+abstract class SupportIntegrationService {
+    @Autowired
+    protected OffreProduitService offres;
+    @Autowired
+    protected OffreProduitRepository offreRepository;
+    @Autowired
+    protected ReservationOffreRepository reservationRepository;
+    @Autowired
+    protected PlatformTransactionManager transactionManager;
+
+    protected final UUID fournisseur = UUID.randomUUID();
+    protected final List<UUID> offresCreees = new ArrayList<>();
+
+    protected OffreProduit nouvelleOffre(int stock) {
+        OffreProduit offre = offres.creerOffre(UUID.randomUUID(), fournisseur,
+                new BigDecimal("12.5000"), "EUR", stock);
+        offresCreees.add(offre.getId());
+        return offre;
+    }
+
+    @AfterEach
+    void nettoyerUniquementLesDonneesDuTest() {
+        new TransactionTemplate(transactionManager).executeWithoutResult(statut -> {
+            for (UUID id : offresCreees) {
+                reservationRepository.deleteAll(reservationRepository.findByOffre_Id(id));
+                reservationRepository.flush();
+                offreRepository.findById(id).ifPresent(offreRepository::delete);
+                offreRepository.flush();
+            }
+        });
+    }
+}
+
+```
+
+src/test/java/tn/pharmaflow/supplier_service/service/OffreProduitServiceTests.java
+```java
+package tn.pharmaflow.supplier_service.service;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.entity.ReservationOffre;
+import tn.pharmaflow.supplier_service.exception.BusinessException;
+import tn.pharmaflow.supplier_service.exception.ConflitConcurrenceException;
+import tn.pharmaflow.supplier_service.exception.ResourceNotFoundException;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class OffreProduitServiceTests extends SupportIntegrationService {
+    @Test
+    void creeEtConsulteUneOffre() {
+        OffreProduit offre = nouvelleOffre(0);
+        OffreProduit relue = offres.consulterOffre(offre.getId());
+        assertEquals(0, relue.getQuantiteDisponible());
+        assertTrue(relue.getActive());
+        assertEquals(fournisseur, relue.getFournisseurUserId());
+        assertNotNull(relue.getVersion());
+    }
+
+    @Test
+    void refuseLesDonneesInvalidesSansEcriture() {
+        assertThrows(BusinessException.class, () -> offres.creerOffre(UUID.randomUUID(), fournisseur,
+                BigDecimal.ZERO, "EUR", 1));
+        assertThrows(BusinessException.class, () -> offres.creerOffre(UUID.randomUUID(), fournisseur,
+                BigDecimal.ONE, "EUR", -1));
+        assertThrows(BusinessException.class, () -> offres.creerOffre(null, fournisseur,
+                BigDecimal.ONE, "EUR", 1));
+        assertThrows(BusinessException.class, () -> offres.creerOffre(UUID.randomUUID(), fournisseur,
+                BigDecimal.ONE, "eur", 1));
+        assertTrue(offres.listerOffresFournisseur(fournisseur).isEmpty());
+    }
+
+    @Test
+    void signaleUneOffreInexistante() {
+        assertThrows(ResourceNotFoundException.class, () -> offres.consulterOffre(UUID.randomUUID()));
+    }
+
+    @Test
+    void listeEtRechercheLesOffres() {
+        OffreProduit offre = nouvelleOffre(100);
+        assertTrue(offres.listerOffres().stream().anyMatch(o -> o.getId().equals(offre.getId())));
+        assertEquals(1, offres.listerOffresFournisseur(fournisseur).size());
+        assertEquals(offre.getId(), offres.rechercherParMedicament(offre.getMedicamentIdExterne()).get(0).getId());
+        assertTrue(offres.listerOffresActives().stream().anyMatch(o -> o.getId().equals(offre.getId())));
+    }
+
+    @Test
+    void modifiePrixDeviseStockEtActivite() {
+        OffreProduit offre = nouvelleOffre(100);
+        offre = offres.modifierPrix(offre.getId(), fournisseur, offre.getVersion(), new BigDecimal("15.2500"));
+        offre = offres.modifierDevise(offre.getId(), fournisseur, offre.getVersion(), "TND");
+        offre = offres.modifierQuantiteDisponible(offre.getId(), fournisseur, offre.getVersion(), 0);
+        offre = offres.desactiverOffre(offre.getId(), fournisseur, offre.getVersion());
+        assertFalse(offre.getActive());
+        assertFalse(offres.listerOffresActives().stream().anyMatch(o -> o.getFournisseurUserId().equals(fournisseur)));
+        offre = offres.activerOffre(offre.getId(), fournisseur, offre.getVersion());
+        assertTrue(offre.getActive());
+        assertEquals(0, offre.getQuantiteDisponible());
+        assertEquals("TND", offre.getDevise());
+        assertEquals(0, new BigDecimal("15.2500").compareTo(offre.getPrixUnitaire()));
+    }
+
+    @Test
+    void annuleUneModificationInvalide() {
+        OffreProduit offre = nouvelleOffre(100);
+        assertThrows(BusinessException.class, () -> offres.modifierPrix(
+                offre.getId(), fournisseur, offre.getVersion(), BigDecimal.ZERO));
+        assertThrows(BusinessException.class, () -> offres.modifierQuantiteDisponible(
+                offre.getId(), fournisseur, offre.getVersion(), -1));
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+        assertEquals(0, new BigDecimal("12.5000").compareTo(offres.consulterOffre(offre.getId()).getPrixUnitaire()));
+    }
+
+    @Test
+    void refuseUnAutreFournisseur() {
+        OffreProduit offre = nouvelleOffre(100);
+        BusinessException erreur = assertThrows(BusinessException.class, () -> offres.modifierPrix(
+                offre.getId(), UUID.randomUUID(), offre.getVersion(), BigDecimal.ONE));
+        assertEquals("ACCES_INTERDIT", erreur.getCode());
+        assertThrows(BusinessException.class, () -> offres.supprimerOffre(
+                offre.getId(), UUID.randomUUID(), offre.getVersion()));
+    }
+
+    @Test
+    void refuseUneVersionPerimee() {
+        OffreProduit offre = nouvelleOffre(100);
+        offres.modifierPrix(offre.getId(), fournisseur, offre.getVersion(), BigDecimal.ONE);
+        assertThrows(ConflitConcurrenceException.class, () -> offres.modifierQuantiteDisponible(
+                offre.getId(), fournisseur, offre.getVersion(), 200));
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void conserveHistoriqueEtDevise() {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre reservation = reservationRepository.saveAndFlush(new ReservationOffre(offre,
+                UUID.randomUUID(), 20, UUID.randomUUID().toString(), LocalDateTime.now().plusHours(1)));
+        BusinessException erreur = assertThrows(BusinessException.class, () -> offres.modifierDevise(
+                offre.getId(), fournisseur, offre.getVersion(), "TND"));
+        assertEquals("DEVISE_FIGEE", erreur.getCode());
+        assertThrows(BusinessException.class, () -> offres.supprimerOffre(
+                offre.getId(), fournisseur, offre.getVersion()));
+        assertTrue(reservationRepository.existsById(reservation.getId()));
+        assertEquals("EUR", offres.consulterOffre(offre.getId()).getDevise());
+    }
+
+    @Test
+    void supprimeUneOffreSansHistorique() {
+        OffreProduit offre = nouvelleOffre(100);
+        offres.supprimerOffre(offre.getId(), fournisseur, offre.getVersion());
+        assertFalse(offreRepository.existsById(offre.getId()));
+    }
+}
+
+```
+
+src/test/java/tn/pharmaflow/supplier_service/service/HorlogeTestConfig.java
+```java
+package tn.pharmaflow.supplier_service.service;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+
+@TestConfiguration(proxyBeanMethods = false)
+class HorlogeTestConfig {
+    @Bean
+    @Primary
+    HorlogeMutable horlogeTest() {
+        return new HorlogeMutable();
+    }
+
+    static class HorlogeMutable extends Clock {
+        private final AtomicReference<Instant> instant = new AtomicReference<>();
+
+        HorlogeMutable() {
+            reinitialiser();
+        }
+
+        void reinitialiser() {
+            instant.set(Instant.parse("2026-11-30T12:00:00Z"));
+        }
+
+        void avancer(Duration duree) {
+            instant.updateAndGet(valeur -> valeur.plus(duree));
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return Clock.fixed(instant(), zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return instant.get();
+        }
+    }
+}
+
+```
+
+src/test/java/tn/pharmaflow/supplier_service/service/ReservationOffreServiceTests.java
+```java
+package tn.pharmaflow.supplier_service.service;
+
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
+import org.springframework.transaction.support.TransactionTemplate;
+import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.entity.ReservationOffre;
+import tn.pharmaflow.supplier_service.enums.StatutReservation;
+import tn.pharmaflow.supplier_service.exception.BusinessException;
+import tn.pharmaflow.supplier_service.exception.ConflitConcurrenceException;
+import tn.pharmaflow.supplier_service.exception.ResourceNotFoundException;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@Import(HorlogeTestConfig.class)
+class ReservationOffreServiceTests extends SupportIntegrationService {
+    @Autowired
+    private ReservationOffreService reservations;
+    @Autowired
+    private HorlogeTestConfig.HorlogeMutable horloge;
+
+    @BeforeEach
+    void fixerHeureMetier() {
+        horloge.reinitialiser();
+    }
+
+    private LocalDateTime expiration() {
+        return LocalDateTime.now(horloge).plusMinutes(15);
+    }
+
+    private ReservationOffre reserver(OffreProduit offre, int quantite) {
+        return reservations.creerReservation(offre.getId(), UUID.randomUUID(), quantite,
+                UUID.randomUUID().toString(), expiration());
+    }
+
+    @Test
+    void reserveDeuxPharmaciesEtConserveLeStock() {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre premiere = reserver(offre, 20);
+        ReservationOffre seconde = reserver(offre, 30);
+        assertEquals(50, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+        assertEquals(2, reservations.rechercherParOffre(offre.getId()).size());
+        assertEquals(premiere.getId(), reservations.consulterReservation(premiere.getId()).getId());
+        assertEquals(seconde.getId(), reservations.rechercherParCommande(seconde.getCommandeIdExterne()).get(0).getId());
+        assertTrue(reservations.listerReservations().stream().anyMatch(r -> r.getId().equals(premiere.getId())));
+    }
+
+    @Test
+    void peutReserverExactementToutLeStock() {
+        OffreProduit offre = nouvelleOffre(20);
+        reserver(offre, 20);
+        assertEquals(0, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void refuseUneOffreInexistanteEtUneReservationInexistante() {
+        assertThrows(ResourceNotFoundException.class, () -> reservations.creerReservation(
+                UUID.randomUUID(), UUID.randomUUID(), 1, "offre-absente", expiration()));
+        assertThrows(ResourceNotFoundException.class, () -> reservations.consulterReservation(UUID.randomUUID()));
+        assertThrows(ResourceNotFoundException.class, () -> reservations.rechercherParOffre(UUID.randomUUID()));
+    }
+
+    @Test
+    void refuseUneOffreInactive() {
+        OffreProduit offre = nouvelleOffre(100);
+        offres.desactiverOffre(offre.getId(), fournisseur, offre.getVersion());
+        BusinessException erreur = assertThrows(BusinessException.class, () -> reserver(offre, 20));
+        assertEquals("OFFRE_INACTIVE", erreur.getCode());
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+        assertTrue(reservations.rechercherParOffre(offre.getId()).isEmpty());
+    }
+
+    @Test
+    void refuseUnStockInsuffisantSansDebit() {
+        OffreProduit offre = nouvelleOffre(10);
+        BusinessException erreur = assertThrows(BusinessException.class, () -> reserver(offre, 20));
+        assertEquals("STOCK_INSUFFISANT", erreur.getCode());
+        assertEquals(10, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+        assertTrue(reservations.rechercherParOffre(offre.getId()).isEmpty());
+    }
+
+    @Test
+    void refuseQuantitesNullesNegativesEtClesInvalides() {
+        OffreProduit offre = nouvelleOffre(100);
+        assertThrows(BusinessException.class, () -> reserver(offre, 0));
+        assertThrows(BusinessException.class, () -> reserver(offre, -1));
+        assertThrows(BusinessException.class, () -> reservations.creerReservation(offre.getId(),
+                UUID.randomUUID(), null, "quantite-null", expiration()));
+        for (String cle : new String[] {null, "", "   ", "x".repeat(129)}) {
+            assertThrows(BusinessException.class, () -> reservations.creerReservation(offre.getId(),
+                    UUID.randomUUID(), 1, cle, expiration()));
+        }
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void refuseUneNouvelleReservationDejaExpiree() {
+        OffreProduit offre = nouvelleOffre(100);
+        assertThrows(BusinessException.class, () -> reservations.creerReservation(offre.getId(),
+                UUID.randomUUID(), 1, "expiration-passee", LocalDateTime.now(horloge)));
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void repeteLaMemeCleSansSecondDebitMemeApresLiberation() {
+        OffreProduit offre = nouvelleOffre(100);
+        UUID commande = UUID.randomUUID();
+        String cle = UUID.randomUUID().toString();
+        LocalDateTime date = expiration().withNano(123456789);
+        ReservationOffre premiere = reservations.creerReservation(offre.getId(), commande, 20, cle, date);
+        ReservationOffre repetition = reservations.creerReservation(offre.getId(), commande, 20, cle, date);
+        assertEquals(premiere.getId(), repetition.getId());
+        assertEquals(80, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+        reservations.libererReservation(premiere.getId());
+        horloge.avancer(Duration.ofHours(1));
+        ReservationOffre ancienne = reservations.creerReservation(offre.getId(), commande, 20, cle, date);
+        assertEquals(StatutReservation.LIBEREE, ancienne.getStatut());
+        assertEquals(1, reservations.rechercherParOffre(offre.getId()).size());
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void refuseLaReutilisationDeClePourUnAutreContenu() {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre premiere = reserver(offre, 20);
+        BusinessException erreur = assertThrows(BusinessException.class, () -> reservations.creerReservation(
+                offre.getId(), premiere.getCommandeIdExterne(), 30, premiere.getCleIdempotence(), premiere.getExpireLe()));
+        assertEquals("CLE_IDEMPOTENCE_REUTILISEE", erreur.getCode());
+        assertEquals(80, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void libereUneSeuleFoisSansSupprimerHistorique() {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre reservation = reserver(offre, 20);
+        reservations.libererReservation(reservation.getId());
+        reservations.libererReservation(reservation.getId());
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+        assertEquals(StatutReservation.LIBEREE, reservations.consulterReservation(reservation.getId()).getStatut());
+        assertTrue(reservationRepository.existsById(reservation.getId()));
+    }
+
+    @Test
+    void confirmeSansSecondDebitEtRefuseLiberationConfirmee() {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre reservation = reserver(offre, 20);
+        reservations.confirmerReservation(reservation.getId());
+        reservations.confirmerReservation(reservation.getId());
+        assertThrows(BusinessException.class, () -> reservations.libererReservation(reservation.getId()));
+        horloge.avancer(Duration.ofHours(1));
+        assertEquals(0, reservations.traiterReservationsExpirees());
+        assertEquals(80, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+        assertEquals(StatutReservation.CONFIRMEE, reservations.consulterReservation(reservation.getId()).getStatut());
+    }
+
+    @Test
+    void expireALaBorneExacteEtRestitueUneSeuleFois() {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre reservation = reserver(offre, 20);
+        horloge.avancer(Duration.ofMinutes(15));
+        assertThrows(BusinessException.class, () -> reservations.confirmerReservation(reservation.getId()));
+        assertEquals(1, reservations.traiterReservationsExpirees());
+        assertEquals(0, reservations.traiterReservationsExpirees());
+        reservations.libererReservation(reservation.getId());
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+        assertEquals(StatutReservation.EXPIREE, reservations.consulterReservation(reservation.getId()).getStatut());
+    }
+
+    @Test
+    void uneLiberationTardiveDevientUneExpiration() {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre reservation = reserver(offre, 20);
+        horloge.avancer(Duration.ofHours(1));
+        assertEquals(StatutReservation.EXPIREE, reservations.libererReservation(reservation.getId()).getStatut());
+        assertThrows(BusinessException.class, () -> reservations.confirmerReservation(reservation.getId()));
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void unLotExpireAdditionneCorrectementLesRestitutions() {
+        OffreProduit offre = nouvelleOffre(100);
+        reserver(offre, 20);
+        reserver(offre, 30);
+        horloge.avancer(Duration.ofMinutes(15));
+        assertEquals(2, reservations.traiterReservationsExpirees());
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void uneAncienneVersionNePeutPasEcraserLeStockReserve() {
+        OffreProduit offre = nouvelleOffre(100);
+        reserver(offre, 20);
+        assertThrows(ConflitConcurrenceException.class, () -> offres.modifierQuantiteDisponible(
+                offre.getId(), fournisseur, offre.getVersion(), 100));
+        assertEquals(80, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    void refuseUnDebordementEntierSansLiberer() {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre reservation = reserver(offre, 20);
+        OffreProduit relue = offres.consulterOffre(offre.getId());
+        offres.modifierQuantiteDisponible(offre.getId(), fournisseur, relue.getVersion(), Integer.MAX_VALUE);
+        BusinessException erreur = assertThrows(BusinessException.class, () -> reservations.libererReservation(reservation.getId()));
+        assertEquals("STOCK_TROP_ELEVE", erreur.getCode());
+        assertEquals(Integer.MAX_VALUE, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+        assertEquals(StatutReservation.ACTIVE, reservations.consulterReservation(reservation.getId()).getStatut());
+    }
+
+    @Test
+    @Timeout(45)
+    void deuxReservationsConcurrentesNeSurReserventPas() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        List<Boolean> resultats = executerEnConcurrence(List.of(offre.getId()), null,
+                () -> reserver(offre, 80), () -> reserver(offre, 80));
+        assertEquals(1, resultats.stream().filter(Boolean::booleanValue).count());
+        assertEquals(20, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+        assertEquals(1, reservations.rechercherParOffre(offre.getId()).size());
+    }
+
+    @Test
+    @Timeout(45)
+    void deuxLiberationsConcurrentesNeDoublentPasLeStock() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre reservation = reserver(offre, 20);
+        List<Boolean> resultats = executerEnConcurrence(List.of(offre.getId()), reservation.getId(),
+                () -> reservations.libererReservation(reservation.getId()),
+                () -> reservations.libererReservation(reservation.getId()));
+        assertEquals(1, resultats.stream().filter(Boolean::booleanValue).count());
+        reservations.libererReservation(reservation.getId());
+        assertEquals(100, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    @Timeout(45)
+    void confirmationEtLiberationConcurrentesRestentCoherentes() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        ReservationOffre reservation = reserver(offre, 20);
+        List<Boolean> resultats = executerEnConcurrence(List.of(offre.getId()), reservation.getId(),
+                () -> reservations.confirmerReservation(reservation.getId()),
+                () -> reservations.libererReservation(reservation.getId()));
+        assertEquals(1, resultats.stream().filter(Boolean::booleanValue).count());
+        StatutReservation statut = reservations.consulterReservation(reservation.getId()).getStatut();
+        assertTrue(statut == StatutReservation.CONFIRMEE || statut == StatutReservation.LIBEREE);
+        assertEquals(statut == StatutReservation.CONFIRMEE ? 80 : 100,
+                offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    @Test
+    @Timeout(45)
+    void uneCleConcurrenteSurDeuxOffresAnnuleLeDebitPerdant() throws Exception {
+        OffreProduit premiere = nouvelleOffre(100);
+        OffreProduit seconde = nouvelleOffre(100);
+        String cle = UUID.randomUUID().toString();
+        UUID commande = UUID.randomUUID();
+        LocalDateTime date = expiration();
+        List<Boolean> resultats = executerEnConcurrence(List.of(premiere.getId(), seconde.getId()), null,
+                () -> reservations.creerReservation(premiere.getId(), commande, 20, cle, date),
+                () -> reservations.creerReservation(seconde.getId(), commande, 20, cle, date));
+        assertEquals(1, resultats.stream().filter(Boolean::booleanValue).count());
+        assertEquals(180, offres.consulterOffre(premiere.getId()).getQuantiteDisponible()
+                + offres.consulterOffre(seconde.getId()).getQuantiteDisponible());
+        assertEquals(1, reservations.rechercherParCommande(commande).size());
+    }
+
+    @Test
+    @Timeout(45)
+    void uneCleConcurrenteIdentiqueSeRelitSansNouveauDebit() throws Exception {
+        OffreProduit offre = nouvelleOffre(100);
+        UUID commande = UUID.randomUUID();
+        String cle = UUID.randomUUID().toString();
+        LocalDateTime date = expiration();
+        Runnable appel = () -> reservations.creerReservation(offre.getId(), commande, 20, cle, date);
+        executerEnConcurrence(List.of(offre.getId()), null, appel, appel);
+        ReservationOffre repetition = reservations.creerReservation(offre.getId(), commande, 20, cle, date);
+        assertEquals(1, reservations.rechercherParOffre(offre.getId()).size());
+        assertEquals(repetition.getId(), reservations.rechercherParCommande(commande).get(0).getId());
+        assertEquals(80, offres.consulterOffre(offre.getId()).getQuantiteDisponible());
+    }
+
+    private List<Boolean> executerEnConcurrence(List<UUID> offreIds, UUID reservationId,
+            Runnable gauche, Runnable droite) throws Exception {
+        var executants = Executors.newFixedThreadPool(2);
+        CyclicBarrier lecturesTerminees = new CyclicBarrier(2);
+        try {
+            var premier = executants.submit(appelConcurrent(offreIds, reservationId, lecturesTerminees, gauche));
+            var second = executants.submit(appelConcurrent(offreIds, reservationId, lecturesTerminees, droite));
+            return List.of(premier.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS));
+        } finally {
+            executants.shutdownNow();
+            assertTrue(executants.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    private Callable<Boolean> appelConcurrent(List<UUID> offreIds, UUID reservationId,
+            CyclicBarrier barriere, Runnable action) {
+        return () -> {
+            try {
+                new TransactionTemplate(transactionManager).executeWithoutResult(statut -> {
+                    offreIds.forEach(id -> offreRepository.findById(id).orElseThrow());
+                    if (reservationId != null) {
+                        reservationRepository.findById(reservationId).orElseThrow();
+                    }
+                    try {
+                        barriere.await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(exception);
+                    } catch (Exception exception) {
+                        throw new IllegalStateException(exception);
+                    }
+                    action.run();
+                });
+                return true;
+            } catch (ConflitConcurrenceException exception) {
+                return false;
+            }
+        };
+    }
+}
+
+```

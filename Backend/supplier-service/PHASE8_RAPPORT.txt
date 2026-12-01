@@ -1,0 +1,578 @@
+PHASE 8 — AUDIT ET FINALISATION DE SUPPLIER SERVICE
+Date : 30 novembre 2026
+Dossier : Backend/supplier-service
+Périmètre : Supplier uniquement. Aucun commit, push ou changement de configuration Git.
+
+VERDICT
+Le socle local audité passe 97 tests (91 conservés + 6 nouveaux), sans échec,
+erreur ou test ignoré. Les 17 opérations REST sont documentées dans OpenAPI.
+Le démarrage du JAR avec prod et MySQL réel est vérifié, sans service Inventory.
+Les opérations locales fonctionnent sans Inventory; les créations/réactivations
+qui nécessitent sa vérification sont refusées correctement au niveau métier.
+
+Ce résultat n'est pas une validation de l'intégration finale ni d'un déploiement
+de production complet. L'identité/authentification des appelants, les autorisations
+Order, le déclencheur d'expiration, le contrat Inventory réel, les migrations de
+production et les sondes de santé restent à valider. Docker n'est pas disponible
+sur ce poste : le Dockerfile est préparé, aucune image n'a été construite/testée.
+
+1. MÉTHODE ET PREUVES
+- Lecture des entités, enum, repositories, services métier/API, DTO, mappers,
+  controllers, gestionnaire d'exceptions, client/config Feign et fichiers Maven.
+- Lecture des 91 tests existants et exécution finale complète avec Java 17.
+- Empreintes SHA-256 prises avant modification : les fichiers des tests existants,
+  les classes Java de production et pom.xml sont inchangés pendant cette phase.
+- Contrôle réel de MySQL : SELECT VERSION() = 8.4.13, schéma supplier_db,
+  moteur InnoDB, isolation REPEATABLE-READ.
+- SHOW CREATE TABLE pour vérifier colonnes, CHECK, clé unique, FK et collation.
+- Validation du document par openapi-spec-validator 0.7.2 et comparaison des routes
+  documentées aux mappings Spring MVC réels dans un nouveau test.
+- Audit autonome avec classes de production seulement (sans target/test-classes,
+  sans InventoryTestConfig ni autre faux client). Contexte prod, MySQL réel,
+  URL Inventory vide, appels métier et HTTP locaux.
+- Exécution du JAR final au premier plan, profil prod, URL Inventory vide :
+  lectures HTTP et publication OpenAPI vérifiées. Processus arrêté ensuite.
+- Aucun appel vers un vrai service Inventory n'a été effectué ou revendiqué.
+- Aucun test H2, aucune suppression/modification de test existant.
+
+2. AUDIT FONCTIONNEL
+
+OffreProduit
+Création : UUID local généré, identifiants externes requis, prix BigDecimal > 0,
+15 chiffres entiers/4 décimales maximum, devise trois lettres majuscules, stock
+entier >= 0 et offre active initialement. Validation locale avant appel Inventory;
+écriture MySQL seulement après vérification distante réussie. Tests métier,
+REST, JPA et Feign couvrent les succès et refus.
+Consultation/listes : par UUID, fournisseur, médicament, actives et disponibilité.
+Modifier : prix/devise/stock libre; contrôle du fournisseur et de la version.
+Le PUT modifie les trois champs dans une transaction commune : un refus tardif
+annule aussi les modifications précédentes. Test REST de rollback présent.
+La devise est figée dès la première réservation, même terminée.
+La quantité représente le STOCK LIBRE restant; sa modification remplace la valeur,
+sans modifier les quantités des réservations existantes.
+Activation : contrôle Inventory hors transaction, relecture/propriété/version
+avant écriture. Concurrence pendant la vérification distante couverte par test.
+Désactivation : locale, bloque les nouvelles réservations sans annuler l'historique.
+Suppression : autorisée uniquement sans aucune réservation, avec protection FK.
+La disponibilité est une photographie, pas une promesse ni une réservation.
+La devise suit un format de trois lettres : le code ne valide pas toute la liste
+ISO 4217; aucune exigence métier supplémentaire n'a été inventée.
+
+ReservationOffre
+Création : offre locale existante et active, quantité > 0, stock suffisant,
+commande externe obligatoire, clé obligatoire/non blanche <= 128 caractères,
+expiration future pour une première création.
+Stock débité et réservation insérée dans la même transaction.
+Consultation/listes : identifiant, commande et offre. DTO plats, sans relation JPA.
+La demande « CRUD réservation » n'implique pas un PUT/DELETE libre :
+les modifications passent par confirmation/libération et les données historiques
+ne sont pas supprimées. Aucun nouvel endpoint générique n'a été ajouté.
+Idempotence : clé unique SQL sensible à la casse; même demande -> même UUID,
+sans second débit, même après terminaison; contenu différent -> conflit.
+Expiration normalisée aux microsecondes pour correspondre à datetime(6).
+Une course sur la clé provoque rollback; le perdant reçoit un conflit et doit
+rejouer la même demande pour relire la réservation gagnante, sans changer de clé.
+Confirmation : ACTIVE non échue -> CONFIRMEE, pas de deuxième débit.
+Une confirmation déjà faite peut être répétée sans changement.
+Libération : ACTIVE -> LIBEREE, ou EXPIREE si échéance déjà atteinte; restitution
+une seule fois. Répéter LIBEREE/EXPIREE ne restitue rien.
+Une réservation CONFIRMEE ne peut pas être libérée par cette opération.
+Expiration : traiterReservationsExpirees() sélectionne ACTIVE avec expireLe <=
+maintenant; passe à EXPIREE et restitue exactement une fois, transactionnellement.
+Un dépassement de capacité Integer lors d'une restitution est refusé et annulé.
+
+Limite fonctionnelle d'exploitation identifiée :
+aucun ordonnanceur, événement ou endpoint d'administration n'appelle actuellement
+traiterReservationsExpirees() automatiquement. Sans déclencheur, des lignes
+échues restent ACTIVE et immobilisent le stock. Une confirmation tardive est
+refusée sans restitution immédiate; une libération tardive restitue et expire.
+Le comportement de la méthode est testé; l'expiration AUTOMATIQUE n'est pas
+annoncée comme opérationnelle. Aucun ordonnanceur/fréquence ni nouvelle API
+d'administration n'a été ajouté dans ce travail d'audit.
+
+3. TRANSACTIONS ET CONCURRENCE
+@Transactional(readOnly=true) sert aux lectures; les mutations sont transactionnelles.
+Les appels de vérification Inventory exigent Propagation.NEVER : une transaction
+appelante est refusée, pas simplement suspendue en conservant des verrous.
+Création et réactivation d'offre utilisent ensuite une TransactionTemplate courte.
+Les services API ne créent pas de transaction autour de ces appels distants.
+Les autres agrégations REST conservent une transaction de bout en bout locale.
+
+@Version est présent sur OffreProduit ET ReservationOffre.
+Hibernate met à jour avec id et version; une version devenue périmée fait échouer
+l'écriture. L'exception provoque le rollback du débit/restitution et des statuts.
+Les erreurs optimistes sont traduites en conflit métier/API 409; un If-Match déjà
+périmé avant mutation produit 412. Il n'y a pas de retry automatique aveugle.
+La contrainte unique sur la clé complète @Version pour la concurrence d'idempotence.
+La FK protège l'historique contre une suppression simultanée d'offre.
+
+Scénarios MySQL déjà testés et réexécutés :
+- deux demandes simultanées de 80 sur un stock de 100 : une seule gagne, reste 20;
+- deux libérations simultanées : pas de double restitution;
+- confirmation contre libération : un seul état final cohérent avec le stock;
+- même clé concurrente sur deux offres : débit perdant annulé;
+- même clé/même demande : relecture finale sans débit supplémentaire;
+- ancienne version ne peut pas écraser un stock réservé;
+- restitution par lot et dépassement Integer, rollback lors d'erreur.
+Ces tests ciblés ne constituent pas une mesure de charge ni une preuve exhaustive
+de toutes les interleavings possibles. Aucun test de montée en charge exécuté.
+Le lot d'expiration est une transaction unique : un conflit annule le lot entier;
+une politique de relance/découpage sera à définir si les volumes le nécessitent.
+
+4. AUDIT REST ET OPENAPI
+Les controllers ne renvoient pas les entités. Les mappers produisent des records DTO.
+Aucune boucle JSON offre <-> réservations, aucun proxy Hibernate ni version exposé.
+Les méthodes métier restent dans les services; repositories sans règles métier.
+JSON inconnu refusé; quantités décimales refusées pour les champs entiers.
+Les @Valid et contraintes de paramètres sont traduits en erreurs JSON 400.
+Format d'erreur : timestamp, status, error, message, path; pas de stacktrace JSON.
+Exceptions métier, ressources absentes, conflits, If-Match et erreurs Feign
+ont leurs traductions existantes; les erreurs techniques rendent un message neutre.
+Les erreurs HTTP standard conservent leurs en-têtes via le handler existant.
+
+OpenAPI statique 3.0.3 :
+src/main/resources/static/openapi.json, publié par Spring MVC à /openapi.json.
+17 opérations, 13 chemins, schémas DTO, paramètres, contraintes, réponses,
+ETag, If-Match et Location. Pas de dépendance springdoc ou Swagger UI ajoutée.
+Choix compatible avec l'application existante : aucun changement du graphe Maven.
+Le document peut être importé dans un outil Swagger/OpenAPI.
+Le test vérifie correspondance exacte des opérations, paramètres et champs DTO.
+La validation externe vérifie aussi la structure OpenAPI et les références.
+Les futures évolutions doivent mettre le fichier statique à jour.
+expireLe est décrit sans format date-time RFC 3339, car LocalDateTime ne porte
+pas d'offset. Convention UTC explicitée, exemple sans Z ni fuseau.
+
+Identité et autorisations :
+les lectures sont publiques dans l'état actuel.
+Les écritures exigent un Principal créé par le serveur et contenant un UUID.
+Le fournisseur d'une nouvelle offre provient de cette identité, pas du JSON.
+PUT/PATCH/DELETE d'offre vérifient ensuite son propriétaire dans le service.
+Un en-tête X-Fournisseur-Id ne fournit aucune authentification.
+Aucun mécanisme HTTP d'identification n'est encore intégré : en autonome,
+les écritures externes sont donc refusées avec 401. Les succès des tests REST
+utilisent un Principal injecté UNIQUEMENT par MockMvc.
+Les endpoints de réservation contrôlent la présence du principal, mais pas encore
+les rôles et la propriété de la commande. Aucune association commande->pharmacie
+n'existe localement : à convenir avec Order et la future couche d'autorisation.
+Le document OpenAPI n'annonce aucun schéma Bearer fonctionnel fictif.
+
+Détail des 17 opérations :
+GET /api/offres
+  Lister les offres
+  Paramètres : actives (query, optionnel).
+  Corps : aucun. Codes documentés : 200, 400, 500.
+  Retourne toutes les offres ou seulement les actives. Liste vide possible; aucune pagination actuellement.
+
+POST /api/offres
+  Creer une offre
+  Paramètres : aucun paramètre explicite.
+  Corps : OffreProduitRequestDTO. Codes documentés : 201, 400, 401, 404, 409, 500, 502, 503.
+  Le fournisseur vient du principal serveur. Verifie le medicament via Inventory hors transaction MySQL, puis enregistre l'offre active. Aucun id, version, active ou fournisseurUserId n'est accepte dans le JSON. Principal serveur UUID obligatoire. Aucun en-tete d'identite fourni par le client n'est accepte; aucun mecanisme d'authentification HTTP n'est configure dans cette phase.
+
+GET /api/offres/{id}
+  Consulter une offre
+  Paramètres : id (path, obligatoire).
+  Corps : aucun. Codes documentés : 200, 400, 404, 500.
+  Renvoie le DTO et un ETag. La version n'est pas exposee dans le JSON.
+
+PUT /api/offres/{id}
+  Modifier prix, devise et stock libre
+  Paramètres : id (path, obligatoire); If-Match (header, obligatoire).
+  Corps : OffreProduitUpdateDTO. Codes documentés : 200, 400, 401, 403, 404, 409, 412, 500.
+  Les trois champs sont requis et modifies atomiquement. Medicament et fournisseur immuables. Devise figee des la premiere reservation, meme terminee. Quantite = stock libre absolu, pas stock initial ni delta. Aucun appel Inventory. Principal serveur UUID obligatoire. Aucun en-tete d'identite fourni par le client n'est accepte; aucun mecanisme d'authentification HTTP n'est configure dans cette phase.
+
+DELETE /api/offres/{id}
+  Supprimer une offre sans historique
+  Paramètres : id (path, obligatoire); If-Match (header, obligatoire).
+  Corps : aucun. Codes documentés : 204, 400, 401, 403, 404, 409, 412, 500.
+  Suppression refusee si une reservation existe, quel que soit son statut. Desactiver l'offre pour conserver son historique. Principal serveur UUID obligatoire. Aucun en-tete d'identite fourni par le client n'est accepte; aucun mecanisme d'authentification HTTP n'est configure dans cette phase.
+
+GET /api/offres/fournisseur/{fournisseurUserId}
+  Rechercher par fournisseur
+  Paramètres : fournisseurUserId (path, obligatoire).
+  Corps : aucun. Codes documentés : 200, 400, 500.
+  Aucun appel au microservice utilisateur; filtre sur l'identifiant externe, liste vide si inconnu.
+
+GET /api/offres/medicament/{medicamentIdExterne}
+  Rechercher par medicament
+  Paramètres : medicamentIdExterne (path, obligatoire).
+  Corps : aucun. Codes documentés : 200, 400, 500.
+  Lecture locale sans appel Inventory; liste vide si aucun resultat.
+
+GET /api/offres/{id}/disponibilite
+  Consulter la disponibilite
+  Paramètres : id (path, obligatoire); quantite (query, optionnel).
+  Corps : aucun. Codes documentés : 200, 400, 404, 500.
+  Photographie du stock libre, ne reserve rien et ne garantit pas le stock lors d'un appel ulterieur. disponible = active && stock >= quantite.
+
+PATCH /api/offres/{id}/activation
+  Activer une offre
+  Paramètres : id (path, obligatoire); If-Match (header, obligatoire).
+  Corps : aucun. Codes documentés : 200, 400, 401, 403, 404, 409, 412, 500, 502, 503.
+  Verifie a nouveau le medicament via Inventory hors transaction MySQL, puis recontrole la version et active l'offre. Principal serveur UUID obligatoire. Aucun en-tete d'identite fourni par le client n'est accepte; aucun mecanisme d'authentification HTTP n'est configure dans cette phase.
+
+PATCH /api/offres/{id}/desactivation
+  Desactiver une offre
+  Paramètres : id (path, obligatoire); If-Match (header, obligatoire).
+  Corps : aucun. Codes documentés : 200, 400, 401, 403, 404, 409, 412, 500.
+  Desactive l'offre sans appel Inventory. Les reservations existantes restent valides; les nouvelles sont refusees. Principal serveur UUID obligatoire. Aucun en-tete d'identite fourni par le client n'est accepte; aucun mecanisme d'authentification HTTP n'est configure dans cette phase.
+
+GET /api/reservations
+  Lister les reservations
+  Paramètres : aucun paramètre explicite.
+  Corps : aucun. Codes documentés : 200, 500.
+  Lecture locale, tous statuts. Aucune suppression de l'historique ni pagination.
+
+POST /api/reservations
+  Reserver du stock
+  Paramètres : aucun paramètre explicite.
+  Corps : ReservationOffreRequestDTO. Codes documentés : 201, 400, 401, 404, 409, 500.
+  Exige une offre locale active avec stock suffisant et une expiration future. Deduit le stock une seule fois dans la transaction. Rejouer exactement la meme cle et les memes donnees renvoie la reservation existante, meme terminee, avec HTTP 201 et Location. Une autre demande avec la meme cle produit 409. Aucun appel Inventory. Principal serveur UUID obligatoire. Aucun en-tete d'identite fourni par le client n'est accepte; aucun mecanisme d'authentification HTTP n'est configure dans cette phase.
+
+GET /api/reservations/{id}
+  Consulter une reservation
+  Paramètres : id (path, obligatoire).
+  Corps : aucun. Codes documentés : 200, 400, 404, 500.
+  Retourne une reponse plate contenant offreId, sans entite offre ni version.
+
+GET /api/reservations/commande/{commandeIdExterne}
+  Rechercher par commande
+  Paramètres : commandeIdExterne (path, obligatoire).
+  Corps : aucun. Codes documentés : 200, 400, 500.
+  Filtre local sur l'identifiant externe; liste vide si aucune reservation, sans verifier Order.
+
+GET /api/reservations/offre/{offreId}
+  Rechercher par offre
+  Paramètres : offreId (path, obligatoire).
+  Corps : aucun. Codes documentés : 200, 400, 404, 500.
+  Verifie l'existence de l'offre locale; liste vide si elle existe sans reservation.
+
+POST /api/reservations/{id}/confirmation
+  Confirmer une reservation
+  Paramètres : id (path, obligatoire).
+  Corps : aucun. Codes documentés : 200, 400, 401, 404, 409, 500.
+  ACTIVE non echue -> CONFIRMEE, sans second debit. CONFIRMEE -> CONFIRMEE est un rejeu sans effet. LIBEREE, EXPIREE ou ACTIVE echue: 409. Une confirmation echue ne restitue pas le stock: le traitement d'expiration doit etre execute. Principal serveur UUID obligatoire. Aucun en-tete d'identite fourni par le client n'est accepte; aucun mecanisme d'authentification HTTP n'est configure dans cette phase.
+
+POST /api/reservations/{id}/liberation
+  Liberer une reservation
+  Paramètres : id (path, obligatoire).
+  Corps : aucun. Codes documentés : 200, 400, 401, 404, 409, 500.
+  ACTIVE -> LIBEREE ou EXPIREE si echeance atteinte, stock restitue une seule fois. LIBEREE/EXPIREE: rejeu sans effet. CONFIRMEE: 409. Regle CommandeAnnulee apres confirmation a valider avec Order. Principal serveur UUID obligatoire. Aucun en-tete d'identite fourni par le client n'est accepte; aucun mecanisme d'authentification HTTP n'est configure dans cette phase.
+
+5. AUDIT OPENFEIGN
+Client déclaratif InventoryClient, DTO minimaux séparés, ErrorDecoder spécifique,
+configuration propre au client, timeouts 1000/2000 ms par défaut, aucun retry
+automatique et aucune redirection HTTP suivie par Request.Options.
+URL/prefixe/identifiant de service/timeouts externes configurables.
+La discovery reste désactivée. Aucun Eureka ni LoadBalancer ajouté.
+Sans URL et sans discovery, le service de vérification refuse avec 503 avant
+initialisation du client. Il n'existe aucun fallback qui accepte un médicament.
+Une réponse 200 doit contenir l'UUID demandé. JSON invalide, UUID absent/différent,
+réponse vide et contrat inattendu -> 502.
+404 n'est un médicament absent que si l'erreur contient
+code=MEDICAMENT_INTROUVABLE ET le même UUID. Un 404 de route/HTML -> 502.
+400/401/403 distants -> 502 avec causes distinguées;
+500/503 -> 503; 408/504, timeout réseau -> 503; saturation 429 -> 503;
+connexion refusée -> 503. Le corps distant n'est pas recopié dans les erreurs.
+Le corps d'erreur 404 est limité à 8192 octets avant validation.
+
+Le contrat CONTRAT_INVENTORY_PROVISOIRE.txt est conservé sans modification.
+Les copies locales Inventory/Pharmacy restent des squelettes, sans API métier.
+Le constat distant réalisé en phase 7 reste identifié comme tel : aucune nouvelle
+inspection d'une API réelle ni communication réelle n'est annoncée en phase 8.
+À confirmer : propriétaire du référentiel, route, port, DTO, erreur 404 métier,
+authentification interservices et règles de médicaments désactivés/supprimés.
+Les bases restent indépendantes : aucun accès JDBC aux tables Inventory.
+Le contrôle HTTP et la transaction locale ne sont pas atomiques ensemble;
+la suppression d'un médicament juste après vérification nécessite une politique
+de cycle de vie entre équipes, pas un partage de tables.
+
+6. AUDIT CONFIGURATION ET CORRECTION EFFECTIVE
+Anomalie démontrée :
+application.properties importait .env pour TOUS les profils, y compris prod
+ou sans profil. Les valeurs locales et les défauts DB étaient donc implicitement
+disponibles en dehors de dev. Aucun application-prod.properties explicite.
+
+Reproduction avant correction :
+ConfigurationProfilsTests : 3 tests, 2 échecs, 0 erreur, 0 ignoré.
+Les deux échecs constataient la présence de spring.config.import en prod et
+sans profil. Le test dev passait. Ces échecs n'ont pas été masqués.
+
+Correction :
+- déplacement de spring.config.import vers application-dev.properties;
+- nouveau application-prod.properties : DB_URL/DB_USERNAME/DB_PASSWORD sans
+  valeurs de secours, ddl-auto=validate, logs SQL et paramètres désactivés;
+- .env.example clarifie l'import réservé à dev et l'injection externe pour prod.
+Après correction, les 3 tests de configuration passent.
+Les règles métier et toutes les classes Java de production sont inchangées.
+Ne pas activer dev et prod simultanément.
+
+Configuration commune conservée :
+spring.application.name=supplier-service
+spring.datasource : variables DB_*; valeurs locales de secours communes,
+remplacées explicitement dans prod.
+ddl-auto=validate par défaut; seul dev configure update.
+open-in-view=false : mapping DTO pendant la transaction de lecture appropriée.
+show-sql=false : pas d'impression SQL brute.
+hibernate.jdbc.time_zone=UTC : cohérence JDBC; horloge métier UTC.
+spring.sql.init.mode=never : aucun script de tables automatiquement exécuté.
+hibernate.orm.jdbc.bind=OFF : pas de valeurs liées dans les logs.
+JSON strict sur champs inconnus et conversion flottant->entier interdite.
+Dev : journal Hibernate SQL DEBUG pour développement, sans valeurs liées.
+Prod : SQL OFF, paramètres OFF, logs habituels via sortie console.
+
+Observation réelle sur les logs :
+le processus d'audit initial héritait d'une variable d'environnement DEBUG,
+qui activait les logs internes Spring malgré le profil prod.
+Ce n'est pas une modification cachée du code ou une valeur du fichier prod.
+Le démarrage ultérieur du JAR a été fait avec DEBUG=false et TRACE=false :
+0 ligne DEBUG observée dans ce journal. Le guide rappelle de contrôler
+DEBUG/TRACE/LOGGING_LEVEL_* dans la plateforme, puisqu'ils peuvent surcharger
+les fichiers. Aucun changement de l'environnement persistant de l'utilisateur.
+
+Secrets/Git :
+.env existant n'a pas été modifié, affiché ni copié dans un rapport.
+Les variables ont été transmises aux processus d'audit sans mot de passe dans
+la ligne de commande. Les valeurs fictives des nouveaux tests ne sont pas des secrets.
+git check-ignore confirme .env et .env.production ignorés par le .gitignore racine;
+.env.example est explicitement autorisé et ne contient pas de vrai mot de passe.
+target/ et les JAR produits sont ignorés par les règles existantes.
+Aucune correction de .gitignore nécessaire; fichier inchangé.
+.dockerignore ne transmet que le Dockerfile et le JAR au contexte d'image prévu.
+
+Maven :
+Java 17, parent Boot 4.1.2, BOM Cloud 2025.1.2 inchangés.
+OpenFeign 5.0.2 et pilote mysql-connector-j 9.7.0 réellement présents dans le JAR.
+JPA, validation, Web MVC et Lombok sont utilisés; starters de test limités aux tests.
+Lombok Getter/Setter ciblés/constructeur protégé, pas @Data sur les entités.
+Aucune dépendance inutile ajoutée ni version existante modifiée.
+Aucun Actuator n'est présent : /actuator/health n'est pas une route disponible.
+Aucune propriété d'exposition Actuator fictive n'a été ajoutée.
+
+7. ARCHITECTURE ET SCHÉMA MYSQL
+Packages cohérents sous tn.pharmaflow.supplier_service :
+entity, enums, repository, service, service.api, dto, mapper, controller,
+exception, client, config et web.
+Les services API regroupent DTO, mapping et transaction d'une opération REST;
+les services métier portent règles/stock/états, les repositories persistent.
+Deux entités et deux repositories, aucune entité Fournisseur ou Catalogue.
+UUID local = identité d'une ligne Supplier; UUID externe = référence de domaine
+d'un autre service, pas une FK vers sa base.
+
+Tables effectivement inspectées :
+offre_produit :
+id binary(16) PK; active bit(1); devise varchar(3);
+fournisseur_user_id et medicament_id_externe binary(16);
+prix_unitaire decimal(19,4); quantite_disponible int; version bigint.
+Toutes les colonnes sont NOT NULL.
+CHECK ck_offre_prix_positif : prix_unitaire > 0.
+CHECK ck_offre_quantite_non_negative : quantite_disponible >= 0.
+
+reservation_offre :
+id binary(16) PK; cle_idempotence varchar(128) COLLATE utf8mb4_0900_bin;
+commande_id_externe binary(16); expire_le datetime(6); quantite int;
+statut enum(ACTIVE, CONFIRMEE, EXPIREE, LIBEREE); offre_id binary(16);
+version bigint. Toutes les colonnes sont NOT NULL.
+UNIQUE uk_reservation_cle_idempotence.
+FK fk_reservation_offre vers offre_produit(id), index sur offre_id.
+CHECK ck_reservation_quantite_positive : quantite > 0.
+@ManyToOne LAZY obligatoire côté réservation; @OneToMany(mappedBy="offre")
+côté offre; pas de cascade REMOVE ni orphanRemoval destructrice.
+Les identifiants externes ne créent aucune relation JPA interservices.
+
+Pas de nouvelle table ni modification métier du schéma pendant la phase 8.
+Avant audit : 0 offre, 0 réservation. Après tests et contrôle autonome :
+0 offre, 0 réservation. Nettoyage uniquement des fixtures créées.
+MySQL de contrôle reste indépendant de XAMPP/MariaDB et n'a pas été remplacé.
+
+8. PRÉPARATION DOCKER
+Dockerfile minimal créé :
+FROM eclipse-temurin:17-jre-jammy
+WORKDIR /app
+COPY --chown=10001:10001 target/supplier-service-*.jar /app/application.jar
+USER 10001:10001
+EXPOSE 8080
+ENTRYPOINT ["java", "-jar", "/app/application.jar"]
+
+Le JAR se construit sur l'hôte via Maven Wrapper. Aucun Maven/JDK 24, aucune DB,
+aucun secret et aucun autre microservice ne sont installés dans cette image prévue.
+Le .dockerignore autorise seulement le Dockerfile et le JAR nécessaire.
+Variables requises en prod : SPRING_PROFILES_ACTIVE=prod, DB_URL, DB_USERNAME,
+DB_PASSWORD; INVENTORY_URL dès que le contrat est disponible; SERVER_PORT optionnel.
+DB_URL doit viser une base externe accessible depuis le conteneur.
+localhost désigne le conteneur, pas le MySQL du poste. Le MySQL local d'audit
+lié à 127.0.0.1:3307 n'est pas annoncé comme testé depuis Docker.
+
+Aucun Compose, réseau Docker, volume, MySQL Docker ni autre infrastructure créé.
+Aucun HEALTHCHECK factice : pas d'Actuator ni sonde DB existante.
+GET /openapi.json vérifie seulement la desserte HTTP; il ne prouve pas l'accès DB.
+Les sondes de vie et disponibilité doivent être définies avec la cible finale.
+Inventory absent ne doit pas bloquer toutes les lectures locales.
+Docker n'est pas installé/disponible dans le PATH, donc aucune commande docker
+build/run n'a été exécutée et aucun résultat d'image n'est revendiqué.
+Le guide EXPLOITATION_SUPPLIER.txt contient les commandes proposées pour plus tard.
+
+9. TESTS ET RÉSULTATS RÉELS
+Commandes depuis Backend/supplier-service avec JAVA_HOME pointant sur le JDK 17 :
+.\mvnw.cmd clean compile
+.\mvnw.cmd test
+
+Utiliser le nom existant mvnw.cmd, et non un sous-dossier mvnw\.cmd.
+Compilation finale : BUILD SUCCESS, 38 sources Java compilées avec release 17.
+Tests finaux : BUILD SUCCESS, 97 tests, 0 échec, 0 erreur, 0 ignoré.
+
+Suites conservées :
+InventoryFeignHttpTests                 9
+RestControllersTests                  25
+EntitesJpaTests                        6
+GlobalExceptionHandlerTests            2
+RepositoriesJpaTests                   8
+InventoryOffreIntegrationTests         9
+OffreProduitServiceTests              10
+ReservationOffreServiceTests          21
+SupplierServiceApplicationTests        1
+Sous-total                            91
+
+Nouveaux tests strictement liés aux constats/documentation :
+ConfigurationProfilsTests              3
+  dev importe .env et update; prod utilise les paramètres externes sans import;
+  sans profil : validate sans import implicite.
+OpenApiContractTests                   3
+  publication du contrat sans fausse sécurité ni intégration Inventory;
+  correspondance exacte des 17 opérations et paramètres aux mappings MVC;
+  correspondance des schémas aux records DTO et date locale correctement décrite.
+Total                                 97
+
+Autres commandes réellement exécutées :
+.\mvnw.cmd -Dtest=ConfigurationProfilsTests test
+  avant : 2 échecs sur 3; après : 3 succès.
+.\mvnw.cmd jar:jar spring-boot:repackage dependency:build-classpath -DincludeScope=runtime -Dmdep.outputFile=FICHIER_TEMPORAIRE
+  BUILD SUCCESS; création du JAR exécutable et du classpath runtime.
+  Ce sont des objectifs d'empaquetage après les tests réussis, aucun test désactivé.
+java -cp "target/classes;DEPENDANCES_RUNTIME" AuditAutonomieSupplier.java --spring.profiles.active=prod --server.port=0 --server.address=127.0.0.1
+  SUCCÈS; aucun target/test-classes, aucune classe de client simulé.
+java -jar target/supplier-service-0.0.1-SNAPSHOT.jar --spring.profiles.active=prod --server.port=0 --server.address=127.0.0.1
+  démarrage réel du JAR, HTTP 200 sur offres/réservations/OpenAPI (port temporaire
+  observé 54967). DEBUG/TRACE désactivés seulement pour ce processus.
+  Arrêt volontaire via la session d'exécution après les contrôles; le code 1
+  de cette interruption n'est pas une erreur de compilation ou de démarrage.
+java -jar target/supplier-service-0.0.1-SNAPSHOT.jar --spring.profiles.active=prod --spring.main.web-application-type=none
+  essai négatif séparé sans variables DB_* : sortie 1 attendue, pas de démarrage.
+  Cause observée : DataSource ne peut pas obtenir une URL JDBC valide
+  ('url' must start with "jdbc"). Ce n'est pas une preuve d'indisponibilité MySQL;
+  c'est le refus d'une configuration de production absente.
+mysql --defaults-extra-file=FICHIER_PRIVE --batch ...
+  SELECT VERSION(), SHOW CREATE TABLE, isolation SQL, comptages après nettoyage.
+git check-ignore -v .env .env.production target/...
+git diff --check
+  pas d'erreur d'espacement.
+Lecture Git des fichiers modifiés/non suivis hors Backend/supplier-service :
+  aucun changement hors Supplier.
+
+Validation OpenAPI indépendante :
+python -m pip install --target DOSSIER_TEMPORAIRE openapi-spec-validator==0.7.2
+python : chargement JSON puis openapi_spec_validator.validate_spec(document)
+  OpenAPI valide: 3.0.3; operations=17.
+Cet outil de validation est installé uniquement dans un dossier temporaire;
+aucune dépendance Python/Maven n'est ajoutée au projet.
+
+Contrôle autonome sans Inventory, résultats observés :
+- création métier : InventoryException 503, aucune offre persistée;
+- fixture locale d'audit insérée directement par repository, sans nouvelle route
+  ni option permettant de contourner la vérification en production;
+- stock 100 -> réservation 20 -> 80 -> réservation 30 -> 50 ->
+  libération 30 -> 80 -> répétition de libération -> toujours 80;
+- répétition de création : même réservation, pas de débit supplémentaire;
+- confirmation sans second débit; libération après confirmation refusée;
+- désactivation locale réussie; réactivation refusée 503, reste inactive;
+- nouvelle réservation sur offre inactive refusée;
+- suppression avec historique refusée;
+- HTTP GET /api/offres, /api/reservations, /api/offres/{id}, /openapi.json : 200;
+- HTTP POST /api/offres valide mais sans Principal serveur : 401 JSON structuré;
+- fixtures nettoyées; contexte arrêté normalement.
+Le 503 Inventory est vérifié au niveau métier hors test; le POST HTTP autonome
+renvoie d'abord 401 faute de mécanisme d'identité, comme documenté.
+
+Journaux locaux, dans le dossier temporaire du poste, pas dans Git :
+pharmaflow-supplier-phase8-baseline-compile.log
+pharmaflow-supplier-phase8-config-before.log
+pharmaflow-supplier-phase8-config-after.log
+pharmaflow-supplier-phase8-final-compile.log
+pharmaflow-supplier-phase8-final-test.log
+pharmaflow-supplier-phase8-package.log
+pharmaflow-supplier-phase8-autonomie.log
+pharmaflow-supplier-phase8-jar-prod.log
+pharmaflow-supplier-phase8-prod-sans-variables.log
+Les rapports JUnit XML sont dans target/surefire-reports (ignoré par Git).
+
+Incident de commande :
+une tentative de contrôle supplémentaire du JAR via un lancement en arrière-plan
+a été refusée par la validation automatique ("blocked by policy", sans motif
+détaillé). Cette commande n'a pas été exécutée. Le contrôle a ensuite réussi
+avec un lancement au premier plan et une session d'exécution contrôlée.
+Aucune permission n'a été contournée ni configuration de sécurité modifiée.
+
+10. FICHIERS CRÉÉS ET MODIFIÉS
+Créés (8) :
+- src/main/resources/application-prod.properties
+- src/main/resources/static/openapi.json
+- src/test/java/tn/pharmaflow/supplier_service/config/ConfigurationProfilsTests.java
+- src/test/java/tn/pharmaflow/supplier_service/controller/OpenApiContractTests.java
+- Dockerfile
+- .dockerignore
+- EXPLOITATION_SUPPLIER.txt
+- PHASE8_RAPPORT.txt
+
+Modifiés (3) :
+- src/main/resources/application.properties : retrait de l'import .env global.
+- src/main/resources/application-dev.properties : import .env réservé à dev.
+- .env.example : explication de l'import dev et des variables externes en prod.
+
+Inchangés :
+toutes les classes Java de production, toutes les sources des tests antérieurs,
+pom.xml, versions, .gitignore, .env privé, contrat Inventory provisoire,
+rapports des phases précédentes et tous les autres microservices.
+Aucune correction métier n'a été nécessaire sur les scénarios testés, donc
+aucune refonte de service, entité, controller, DTO ou repository n'a été faite.
+
+11. PRÉPARATION À L'INTÉGRATION FINALE
+Prêt à présenter/démontrer :
+modèle local et contraintes SQL; stock et transitions; idempotence; contrôle
+du propriétaire; transactions et conflits; DTO et erreurs; 17 routes documentées;
+client Feign testé sur serveur HTTP simulé; démarrage prod sur schéma existant;
+fonctionnement local sans Inventory et refus des vérifications dépendantes.
+
+À décider/valider avec le groupe avant exploitation finale :
+1) Inventory : responsable, URL/route/DTO/erreur 404 métier, authentification,
+   états désactivés/supprimés et cohérence du cycle de vie des médicaments.
+2) Identité REST : qui fournit un Principal fiable, UUID utilisateur, rôles et
+   autorisations sur réservations/commandes; accès aux lectures et clés exposées.
+   Aucun Keycloak, Eureka, Gateway ou RabbitMQ démarré/configuré dans cette phase.
+3) Order : CommandeAnnulee après CONFIRMEE ne libère pas automatiquement une
+   réservation dans le modèle actuel. Définir une règle explicite avant ajout.
+4) Expiration : déclencheur périodique/événement, fréquence et relance en cas de
+   conflit; volumes du lot. Sans cela, pas d'expiration automatique.
+5) Production : migration/schema approuvés, compte DB, secrets externes, réseau
+   et TLS selon la plateforme. prod valide; il ne crée pas une base vide.
+6) Docker : construire/lancer réellement l'image sur une machine équipée,
+   confirmer accès DB externe et sondes de vie/disponibilité.
+7) Tests de groupe : contrat réel HTTP et authentification, tests bout en bout,
+   charge et volumes des listes (pas de pagination actuellement).
+8) Divergence distante connue de phase 7 : certains services ont migré vers
+   Boot 4.2.0/Cloud 2026.0.0. Supplier reste volontairement sur les versions
+   demandées; convenir du socle groupe sans fusion ni changement arbitraire.
+
+12. RÉFÉRENCES PRIMAIRES CONSULTÉES
+OpenAPI 3.0.3, description des opérations/paramètres/schémas :
+https://spec.openapis.org/oas/v3.0.3.html
+Spring Boot 4.1, configuration externe et priorité des variables :
+https://docs.spring.io/spring-boot/4.1/reference/features/external-config.html
+Spring Boot 4.1, empaquetage d'un JAR dans une image :
+https://docs.spring.io/spring-boot/4.1/reference/packaging/container-images/dockerfiles.html
+Image officielle Java Eclipse Temurin :
+https://hub.docker.com/_/eclipse-temurin
+Validateur OpenAPI (outil de contrôle, pas dépendance d'application) :
+https://github.com/python-openapi/openapi-spec-validator
+
+Le guide d'exploitation et le document OpenAPI complètent ce rapport.
+La phase suivante n'est pas commencée.

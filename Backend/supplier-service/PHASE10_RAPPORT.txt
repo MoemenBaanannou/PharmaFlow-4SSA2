@@ -1,0 +1,430 @@
+PHASE 10 — COMMUNICATION ASYNCHRONE COTE SUPPLIER SERVICE
+Date : 30 novembre 2026
+Java 17 — Spring Boot 4.1.2 — Spring Cloud 2025.1.2 — MySQL 8.4.13, port 3307
+
+BILAN ET LIMITES DE LA VERIFICATION
+Compilation reussie, 150 tests reussis, 0 echec, 0 erreur, 0 ignore.
+Les 123 tests precedents sont conserves et leurs fichiers sources sont INCHANGES.
+27 nouveaux tests : 11 sur le transport/configuration simules et 16 sur MySQL reel.
+Producer OffreModifiee, consumer CommandeAnnulee, Outbox et Inbox implementes.
+Deux entites METIER principales conservees; deux tables/entites JPA TECHNIQUES
+ajoutees. Aucun autre microservice modifie.
+
+RabbitMQ, Erlang et Docker n'ont pas ete trouves : pas de broker sur ce poste.
+Aucun envoi reussi, consommation, routage ou placement en DLQ sur un vrai broker
+n'est annonce. Ces comportements ont ete verifies par mocks/configuration locale.
+Une tentative AMQP REELLE vers le broker absent a ete refusee; le message est reste
+en attente. Un DEUXIEME PROCESSUS Java l'a retrouve en base avec le meme eventId.
+Aucune communication avec Order, Emergency ou Notification n'a ete effectuee.
+La topologie et les payloads collectifs restent PROVISOIRES, A VALIDER.
+
+1. INSPECTION ET DECISIONS
+Lecture du code existant, PHASE9_RAPPORT.txt, CONTRATS_INTERSERVICES.txt,
+services/transactions, JPA, configuration et POM avant modifications.
+Recherche de commandes docker/rabbitmqctl/rabbitmq-server/erl, services Windows,
+processus, repertoires usuels et ports 5672/15672/25672 : aucun broker trouve.
+MySQL existant sur 127.0.0.1:3307 conserve. Aucune installation systeme imposée.
+
+Le parent Boot 4.1.2 gere spring-boot-starter-amqp. Le starter-rabbitmq des POM
+distants en 4.2.0 n'etait pas gere par ce parent : une premiere resolution Maven
+a refuse l'absence de version. Le nom du starter a ete corrige, sans fixer une
+version externe ni migrer Boot. Resolution/compilation/tests ensuite reussis.
+Versions effectivement resolues : Spring AMQP 4.1.2, Spring Rabbit 4.1.2,
+client AMQP RabbitMQ 5.30.0. Aucune version existante modifiee.
+
+Choix : enregistrer l'intention d'envoi dans MySQL, pas appeler RabbitMQ au milieu
+d'une transaction de stock. Le broker peut etre absent et le CRUD local fonctionner.
+Le transport est desactive par defaut, mais la capture Outbox n'est JAMAIS coupee.
+Cette distinction evite de perdre une modification pendant une panne ou une
+periode ou le groupe n'a pas encore fourni son broker.
+
+2. NOTIONS A EXPLIQUER AU PROFESSEUR
+RabbitMQ est un intermediaire de messages. Le producteur lui confie un evenement;
+le consommateur le traite plus tard, sans que l'emetteur attende sa reponse metier.
+OpenFeign fait un appel HTTP direct et attend une reponse, comme la verification
+d'un medicament. RabbitMQ permet un traitement asynchrone et des files persistantes.
+Cela ne rend pas une transaction MySQL et un envoi reseau automatiquement atomiques.
+
+Producer : composant qui envoie OffreModifiee.
+Consumer : composant qui recoit CommandeAnnulee et appelle le service metier.
+Exchange : recoit le message et choisit ses files destinataires selon les bindings.
+Queue : stocke les messages en attente d'un consommateur.
+Routing key : etiquette utilisee par l'exchange pour ce routage.
+Deux consommateurs qui doivent chacun recevoir un evenement ont besoin de deux
+queues distinctes. Une seule queue partagee distribuerait les messages entre eux.
+
+RabbitTemplate est l'outil Spring qui effectue l'envoi. Ici, il envoie le JSON
+deja stocke, sans le convertir une seconde fois en chaine JSON entre guillemets.
+@RabbitListener enregistre la methode de reception sur la queue configuree.
+Le listener fait la validation et les retries; il ne recalcule pas le stock.
+
+Outbox : journal des evenements A ENVOYER, ecrit avec le changement metier.
+Inbox : preuves des evenements DEJA TRAITES, ecrites avec les restitutions.
+Idempotence : recevoir plusieurs fois la meme demande ne repete pas son effet.
+Les deux journaux sont des tables techniques de fiabilite, sans utilisateur,
+catalogue ou nouvelle fonction metier principale. Elles ne sont pas exposees en CRUD.
+
+3. PRODUCTION D'OFFREMODIFIEE
+Payload : eventId UUID, offreId UUID, fournisseurUserId UUID, champsModifies liste,
+dateEvenement Instant UTC, schemaVersion=1.
+Il ne contient pas de mot de passe, d'identite detaillee ou de donnees personnelles
+autres que l'identifiant externe deja prevu par le contrat initial.
+
+Scope implemente, a faire valider au groupe :
+prix, devise, quantiteDisponible ou active effectivement modifies.
+Les operations de reservation, modification de reservation, liberation et expiration
+modifient le stock : elles produisent aussi l'evenement correspondant.
+Le PUT d'offre regroupe ses champs dans un seul evenement.
+Une operation sans effet, un rejeu de reservation ou une seconde liberation n'en
+produit pas. Creation et suppression physique d'offre n'en produisent pas non plus;
+le besoin d'evenements de cycle de vie doit etre decide separement avec le groupe.
+La confirmation seule ne debite pas une deuxieme fois et ne modifie pas l'offre.
+
+OffreEvenements capture les champs changes et persiste l'evenement dans la MEME
+transaction que l'offre/reservation. MANDATORY refuse un appel sans transaction.
+Si validation, concurrence, sauvegarde ou traitement ulterieur echoue, le rollback
+retire aussi cet evenement. Un autre lecteur ne voit pas une Outbox non commitee :
+ce comportement est teste sur MySQL avec deux transactions.
+
+4. OUTBOX, PUBLICATION ET REPRISE
+supplier_outbox contient id=eventId, offre_id, payload JSON immuable, etat,
+tentatives, prochaine_tentative, cree_le, publie_le et version.
+Pas de FK vers l'offre : un message deja commis doit survivre a sa suppression.
+L'index etat/prochaine_tentative sert a la selection des reprises.
+
+Un poller selectionne des EN_ATTENTE eligibles. Le worker ouvre une transaction
+REQUIRES_NEW par message et verrouille sa ligne technique avec PESSIMISTIC_WRITE.
+Il relit l'etat sous verrou pour qu'un second worker ne renvoie pas une ligne
+deja publiee. Les lignes METIER ne sont pas verrouillees pendant le reseau.
+Deux workers concurrents sur la meme ligne sont testes avec MySQL.
+
+Envoi : JSON UTF-8, contentType application/json, deliveryMode PERSISTENT,
+messageId=eventId, type OffreModifiee.
+Le publisher attend un ACK correle. NACK, retour mandatory non route, timeout
+ou erreur de connexion ne sont pas des succes.
+Un simple ACK ne prouve pas le traitement par Emergency/Notification ni meme
+l'existence des DEUX files : valider leurs bindings avant activation.
+Le timeout de confirmation borne l'attente du future, pas toute operation DNS/canal.
+
+ACK sans retour -> PUBLIE, date de publication enregistree.
+Echec -> EN_ATTENTE avec prochaine date et compteur persistes.
+Apres 5 tentatives par defaut -> BLOQUE, message conserve pour action explicite.
+Le prochain passage reprend seulement EN_ATTENTE. Un redemarrage ne remet pas
+les compteurs a zero et ne relance pas automatiquement les BLOQUE.
+RABBITMQ_SUPPLIER.txt fournit le SQL de surveillance et de rearmement CIBLE
+apres correction du broker/routage; ne pas remplacer eventId ou payload.
+
+Limite fondamentale : ACK recu puis crash avant commit MySQL peut provoquer
+un renvoi. La livraison est au moins une fois, pas exactement une fois.
+Le test simule ce rollback apres ACK et observe deux envois avec le MEME eventId.
+Les consommateurs Emergency/Notification doivent conserver leur propre deduplication.
+Une Outbox ne remplace ni leurs transactions ni leur preuve de traitement.
+
+5. CONSOMMATION DE COMMANDEANNULEE
+Payload entrant version 1 : eventId, commandeIdExterne, dateEvenement Instant,
+schemaVersion. Champs requis, UUID valides et version supportee uniquement.
+application/json, corps limite a 65536 octets; aucun choix de classe Java depuis
+un en-tete __TypeId__. Les champs optionnels inconnus sont ignores pour ce DTO;
+les autres DTO REST gardent leur configuration stricte existante.
+
+AnnulationCommandeService :
+- valide le contrat aussi quand il est appele directement;
+- compare eventId/empreinte si une preuve Inbox existe;
+- meme identifiant et contenu : retour sans autre restitution;
+- meme identifiant, autre contenu : conflit explicite EVENT_ID_REUTILISE;
+- sinon insere la preuve et cherche les reservations de la commande, archives incluses;
+- avant toute liberation, refuse une commande contenant une CONFIRMEE;
+- libere les ACTIVE non archivees en appelant libererReservation() existant;
+- confirme stock, etats, nouvelles Outbox et Inbox dans UNE transaction.
+
+La contrainte unique Inbox serialise deux receptions du meme eventId. Si deux
+transactions ont d'abord lu l'absence, le perdant peut recevoir une erreur SQL :
+elle annule sa transaction et le retry relit ensuite la preuve commitee.
+Des evenements distincts pour la meme commande ne restituent pas deux fois les
+terminales. Les versions de l'offre ET de la reservation restent reutilisees.
+Une archive ou une reservation deja liberee/expiree ne restitue rien.
+
+ACK AUTO du container apres retour reussi du listener, donc apres commit du service.
+Crash/perte d'ACK apres commit -> redelivery, Inbox evite le deuxieme effet.
+Le consumer n'utilise pas une transaction DB conservee entre les tentatives.
+
+Conflits non resolus :
+ANNULATION_CONFIRMEE_A_ARBITRER : rollback de toute l'annulation, aucun credit
+partiel, aucun faux receipt et rejet pour arbitrage Order. Aucun changement de
+la regle interdisant de liberer une CONFIRMEE.
+COMMANDE_SANS_RESERVATION : rejet/DLQ, sans receipt de faux succes; l'evenement
+peut etre arrive avant la creation et demande une decision de reprise.
+La politique globale interdisant une NOUVELLE reservation avec une NOUVELLE cle
+apres annulation n'est pas inventee ici : Order doit orchestrer ce cycle de vie,
+ou une trace/coordination supplementaire sera necessaire apres accord du groupe.
+
+6. RETRIES, ERREURS ET DLQ
+Core RetryTemplate fourni par Spring Framework, sans dependance spring-retry ajoutee.
+2 retries par defaut = 3 tentatives au total, delai fixe 200 ms.
+Message invalide/version inconnue : rejet direct, sans appel metier.
+Conflit explicite MessageMetierException : pas de retry automatique.
+Concurrence/panne technique : tentatives bornees puis AmqpRejectAndDontRequeueException.
+Chaque appel au service transactionnel demarre une nouvelle transaction apres rollback.
+Pas d'intercepteur de retry supplementaire ni de requeue infinie.
+
+Queue entrante durable avec DLX et routing de rejet; DLQ durable sans retour vers
+la queue initiale. La DLQ n'a pas de consumer automatique qui reboucle les erreurs.
+Ces declarations sont verifiees par tests, pas leur execution dans RabbitMQ reel.
+Les files classiques/DLX n'offrent pas une preuve de fiabilite contre toutes les
+pannes du broker : politiques quorum/replication/dead-lettering sont a choisir
+avec l'administrateur puis tester sur le vrai broker.
+
+Une panne broker ne supprime pas les Outbox. Une panne MySQL ne valide ni stock
+ni Inbox. Une erreur durable de stock, un schema invalide ou une CONFIRMEE doit
+etre analysee plutot que remise en queue indefiniment.
+
+7. CONFIGURATION ET PROFILS
+SUPPLIER_MESSAGING_ENABLED=false par defaut :
+pas de listener, poller ou topologie Supplier actifs.
+Les tables/captures Outbox existent quand meme pour garder les intentions d'envoi.
+Pour activer : fournir RABBITMQ_USERNAME/RABBITMQ_PASSWORD non vides et les
+parametres du broker, puis changer le commutateur et redemarrer.
+Les identifiants ne sont ni affiches ni contenus dans .env.example.
+dev importe .env prive; prod utilise l'environnement sans import implicite.
+TLS : false par defaut en dev, true en prod; adapter port, confiance et certificats
+au broker retenu. Aucune communication TLS reelle annoncee.
+
+Noms PROVISOIRES par defaut, tous remplacables par variables :
+exchange offres supplier.provisoire.events; routing offre.modifiee.v1;
+exchange Order supplier.provisoire.order.events; routing commande.annulee.v1;
+queue supplier.commandes-annulees.v1;
+DLX supplier.dlx; DLQ supplier.commandes-annulees.dlq;
+routing de rejet supplier.commande.annulee.rejetee.
+RABBITMQ_DECLARE_TOPOLOGY=false laisse la declaration a l'administration.
+Aucune queue Emergency/Notification n'est creee a la place de ses responsables.
+Leurs deux queues doivent etre declarees/bindees avant un vrai essai de diffusion.
+
+Defauts : lot 20; poll 1000 ms; delai initial 10000 ms; 5 tentatives de publication;
+reprise 2000 ms; attente de confirmation 3000 ms; connexion socket 1000 ms.
+Consumer : 2 retries, 200 ms. Les noms exacts des variables sont dans .env.example.
+Deux threads de scheduling permettent au poller et a l'expiration de progresser.
+Les donnees sensibles ne sont pas ajoutees aux endpoints Actuator.
+RabbitMQ est exclu de la sante HTTP globale pour que les lectures locales restent
+disponibles; surveiller les Outbox EN_ATTENTE/BLOQUE et logs pour la sante asynchrone.
+Les tests Maven coupent les transports de fond pour isoler leurs fixtures, pas
+les captures transactionnelles. Aucun test n'est desactive ou ignore.
+
+8. TABLES TECHNIQUES ET MIGRATION
+Les deux entites METIER sont toujours OffreProduit et ReservationOffre.
+Le modele JPA inclut maintenant aussi OutboxMessage et MessageInbox TECHNIQUES.
+Une table technique conserve une intention/preuve d'echange, pas un nouveau
+fournisseur, produit ou processus utilisateur principal.
+Pas d'entite Fournisseur ou Catalogue, aucune table d'un autre microservice utilisee.
+
+dev/update a effectivement cree supplier_outbox et supplier_inbox.
+prod/validate ne les cree pas : appliquer schema/PHASE10_MIGRATION.sql avant le
+demarrage sur un schema ancien. Le script correspond aux tables inspectees,
+mais n'a pas ete execute ici car dev les avait deja creees.
+IF NOT EXISTS n'est pas une migration d'une table existante incorrecte.
+L'absence de purge automatique est volontaire : conserver messages a reprendre
+et preuves de deduplication jusqu'a definition de leur politique de retention.
+
+9. EXEMPLE CONCRET
+Offre : 100 unites libres.
+Order demande deux reservations de 20 et 30 pour une meme commande : reste 50.
+Chaque debit ecrit son evenement de stock dans l'Outbox.
+CommandeAnnulee arrive : le consumer ecrit la preuve Inbox puis libere les deux
+reservations dans la meme transaction, stock 100, statuts LIBEREE et deux nouveaux
+evenements de stock en Outbox.
+Le meme eventId revient : la preuve existe, aucun credit supplementaire.
+Un autre eventId de la meme annulation trouve des terminales : aucun credit non plus.
+Si une reservation etait CONFIRMEE, l'ensemble serait refuse pour arbitrage,
+stock inchange et aucune preuve de succes enregistree.
+Le broker peut etre en panne : les evenements commis restent en attente dans MySQL.
+
+10. TESTS ET RESULTATS REELS
+.\mvnw.cmd clean compile : BUILD SUCCESS, 60 sources principales, release 17.
+.\mvnw.cmd test : BUILD SUCCESS, 150 tests, 0 echec, 0 erreur, 0 ignore.
+Empreintes comparees avant/apres : tous les fichiers des 123 anciens tests inchangees.
+.\mvnw.cmd -Dtest=RabbitMessagingTests,MessagingIntegrationTests test :
+27 nouveaux tests reussis.
+.\mvnw.cmd jar:jar spring-boot:repackage : BUILD SUCCESS.
+Le JAR contient Spring AMQP/Rabbit 4.1.2 et client 5.30.0, aucune classe de test
+ou fichier .env detecte dans ses entrees.
+
+RabbitMessagingTests, 11 tests :
+ACK et JSON persistant/eventId; NACK/retour/timeout; indisponibilite simulee;
+decodage statique sans __TypeId__; invalides/version/taille/contentType;
+CONFIRMEE sans retry; conflit optimiste retente; echec borne a 3 tentatives;
+declarations queue/DLQ sans boucle; module off; module on avec vrai enregistrement
+Spring du listener mais container volontairement arrete et ConnectionFactory mock.
+Aucune de ces validations de routage/ACK/DLQ ne constitue un essai sur broker reel.
+
+MessagingIntegrationTests, 16 tests, MySQL reel/dev :
+payload et noop; stock et rejeux; rollback Outbox/metier; invisibilite non commitee;
+succes de transport simule persiste; panne et worker reconstruit/reprise;
+epuisement sans perte; simulation ACK suivi rollback SQL et meme eventId renvoye;
+annulation/deduplication; CONFIRMEE atomiquement refusee; eventId reutilise;
+commande inconnue; archive sans restitution; echec partiel annule;
+deux receptions concurrentes; deux publishers sur une ligne verrouillee.
+Les tests n'utilisent pas H2. Les tests de transport utilisent des mocks explicites.
+L'horloge mutable et les barrieres evitent des sleeps arbitraires dans les nouveaux tests.
+
+Controle operationnel reel supplementaire :
+Deux executions Java SEPAREES ont demarre Supplier avec ses classes de production
+et dependances runtime, sans target/test-classes, profil prod/validate, MySQL reel,
+transport global off et URL Inventory vide.
+Processus 1 : fixture locale, modification de prix -> Outbox commitee.
+Le meme adapter RabbitOffrePublisher a tente une vraie connexion vers 127.0.0.1:5672,
+avec identifiants fictifs d'audit; connexion refusee (ConnectException).
+Le worker a conserve EN_ATTENTE, tentative=1. Supplier a ete ferme normalement.
+Processus 2 : meme eventId, meme payload et compteur retrouves depuis MySQL,
+puis HTTP 200 sur health/info/listes offres et reservations sans broker.
+La reprise jusqu'a un ACK positif est testee avec le publisher simule, PAS avec un
+broker reel : ne pas confondre persistance apres redemarrage et livraison validee.
+
+Nettoyage :
+les nouveaux tests nettoient leurs propres Inbox/Outbox/fixtures.
+Les anciens tests produisent aussi des messages puisqu'ils testent de vraies
+modifications; leurs 93 Outbox de test ont ete identifiees apres la suite et
+supprimees par eventIds precis, seulement lorsque leur offre-fixture n'existait plus.
+Aucun DELETE global de donnees utilisateur. La fixture du controle de redemarrage
+a ete nettoyee separement. Resultat final observe : 0 offre, 0 reservation,
+0 Outbox, 0 Inbox. MySQL reste disponible; les processus Supplier d'audit sont fermes.
+
+Journaux locaux hors Git :
+pharmaflow-supplier-phase10-dependencies.log
+pharmaflow-supplier-phase10-rabbit-unit.log
+pharmaflow-supplier-phase10-mysql-test.log
+pharmaflow-supplier-phase10-targeted-test.log
+pharmaflow-supplier-phase10-final-compile.log
+pharmaflow-supplier-phase10-final-test.log
+pharmaflow-supplier-phase10-package.log
+pharmaflow-supplier-phase10-phase1.log
+pharmaflow-supplier-phase10-phase2.log
+Rapports JUnit : target/surefire-reports, ignore par Git.
+Les sondes Java et metadonnees de redemarrage restent hors projet.
+
+11. FICHIERS CREES (21) ET ROLE
+- src/main/java/tn/pharmaflow/supplier_service/messaging/config/MessagingProperties.java
+  Regroupe et valide noms provisoires, lots, limites de tentatives et delais.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/config/RabbitMessagingConfig.java
+  Cree conditionnellement template, listener, topologie Supplier/DLQ et poller; verifie les identifiants externes.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/consumer/AnnulationCommandeService.java
+  Deduplication durable et annulation atomique d'une commande par le service de liberation existant.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/consumer/CommandeAnnuleeListener.java
+  Decode/valide le JSON, borne les retries et rejette sans requeue apres echec.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/consumer/MessageMetierException.java
+  Signale les conflits/messages non resolus qui ne doivent pas etre retries automatiquement.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/event/CommandeAnnuleeEvent.java
+  Contrat entrant version 1, champs obligatoires et validation du schema.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/event/OffreModifieeEvent.java
+  Payload sortant immuable avec les six attributs imposes.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/inbox/InboxRepository.java
+  Accede aux preuves durables de traitement par eventId.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/inbox/MessageInbox.java
+  Entite TECHNIQUE : eventId unique, empreinte du contenu et date de traitement.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/outbox/OffreEvenements.java
+  Capture les modifications effectives et enregistre leur JSON dans la transaction metier.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/outbox/OffreEventPublisher.java
+  Separe le transport AMQP de la transaction Outbox et permet les tests simules.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/outbox/OutboxMessage.java
+  Entite TECHNIQUE : payload immuable, etat, tentatives, date de reprise et version.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/outbox/OutboxRepository.java
+  Recherche les messages eligibles et verrouille une ligne par tentative.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/outbox/OutboxScheduler.java
+  Selectionne des lots en attente puis appelle le worker transactionnel par eventId.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/outbox/PublicationOutboxService.java
+  Attend le resultat du transport, persiste succes/echec et borne les tentatives.
+- src/main/java/tn/pharmaflow/supplier_service/messaging/producer/RabbitOffrePublisher.java
+  Envoie un message persistant avec eventId stable; attend ACK et absence de retour mandatory.
+- src/test/java/tn/pharmaflow/supplier_service/messaging/RabbitMessagingTests.java
+  11 tests de transport simule, payload, validation, retries, DLQ declaree et vrai enregistrement du listener.
+- src/test/java/tn/pharmaflow/supplier_service/service/MessagingIntegrationTests.java
+  16 tests MySQL reel pour Outbox/Inbox, stock, rollback, concurrence et reprise simulee.
+- RABBITMQ_SUPPLIER.txt
+  Guide complet d'activation, surveillance, reprise ciblee, limites et topologie provisoire.
+- schema/PHASE10_MIGRATION.sql
+  Creation manuelle des deux tables techniques avant prod/validate.
+- PHASE10_RAPPORT.txt
+  Bilan pedagogique, resultats, limites et decisions collectives, sans recopie du code Java.
+
+12. FICHIERS MODIFIES (11) ET ROLE
+- src/main/java/tn/pharmaflow/supplier_service/SupplierServiceApplication.java
+  Enregistre les nouvelles proprietes typees, sans ajouter d'infrastructure collective.
+- src/main/java/tn/pharmaflow/supplier_service/service/OffreProduitService.java
+  Enregistre les modifications effectives et propose un changement agrege pour le PUT.
+- src/main/java/tn/pharmaflow/supplier_service/service/ReservationOffreService.java
+  Enregistre les variations reelles de stock dans l'Outbox, sans changer les transitions.
+- src/main/java/tn/pharmaflow/supplier_service/service/api/OffreProduitApiService.java
+  Appelle une mutation agregee pour un seul evenement par PUT d'offre.
+- src/main/resources/application-dev.properties
+  TLS RabbitMQ desactive par defaut en dev, remplacable par variable.
+- src/main/resources/application-prod.properties
+  TLS RabbitMQ actif par defaut en prod; connexion/port/certificats restent externes.
+- src/main/resources/application.properties
+  Connexion, commutateur, topologie provisoire, reprises, confirms et independance de la sante locale.
+- pom.xml
+  Ajoute le starter AMQP gere par Boot 4.1.2 et coupe seulement les taches reseau dans les tests ordinaires.
+- .env.example
+  Expose les noms de variables et valeurs non secretes, sans identifiant ni mot de passe RabbitMQ reel.
+- CONTRATS_INTERSERVICES.txt
+  Actualise ce qui est implemente cote Supplier et ce qui reste provisoire pour le groupe.
+- EXPLOITATION_SUPPLIER.txt
+  Relie le nouveau guide et la migration technique de production.
+
+13. ANNOTATIONS IMPORTANTES
+@Transactional(MANDATORY) sur le writer : aucune Outbox hors transaction metier.
+@Transactional sur AnnulationCommandeService : stock, Inbox et nouvelles Outbox
+valides ou annules ensemble; aucun message recu marque reussi apres un rollback.
+@Transactional(REQUIRES_NEW) sur le worker : une transaction technique independante
+par envoi. Le poller appelle ce bean par son proxy, pas via une auto-invocation.
+@Lock(PESSIMISTIC_WRITE) et @Query : verrou exclusif cible sur la ligne Outbox.
+@Version : versions techniques/metier detectent les mises a jour concurrentes.
+@Entity/@Table : stockent les journaux techniques; ils ne deviennent pas des API
+ou des entites metier principales parce qu'ils utilisent JPA.
+@RabbitListener : association methode/queue/factory, creee uniquement si module actif.
+@Configuration/@Bean/@EnableRabbit : assemblent l'adapter et la reception Spring.
+@ConditionalOnProperty : n'active pas de transport sans choix explicite.
+@ConfigurationProperties/@Validated/@Min/@Max/@NotBlank : reglages types/valides.
+@Scheduled : declenche le poller par lots; logique metier conservee dans les services.
+@JsonIgnoreProperties sur le contrat entrant : tolere les champs optionnels futurs;
+la version du schema et ses champs obligatoires restent verifies.
+Aucun code source integral n'est recopie dans ce rapport.
+
+14. GIT, SECRET ET PERIMETRE
+.env prive n'a pas ete modifie. .env.example contient uniquement des emplacements
+vides pour les identifiants et des noms/configurations provisoires non secretes.
+Les mots de passe locaux ne figurent ni dans les commandes d'activation ni dans
+les rapports; ils sont fournis aux processus par environnement/fichier prive.
+.env, .env.production, target/JAR et logs sont exclus par les regles existantes.
+Les scripts/sondes temporaires restent dans le dossier temporaire du poste.
+Le controle des fichiers candidats a Git et du vrai secret local est realise
+sans afficher sa valeur. Les chaines clairement fictives des tests ne sont pas
+des identifiants de broker utilisables.
+git diff --check : reussi. Aucun fichier hors Backend/supplier-service modifie.
+Aucun commit, push, merge, rebase, configuration Git ou nouvelle integration
+Eureka/Gateway/Keycloak. Les travaux des phases precedentes sont conserves.
+
+15. DECISIONS ENCORE NECESSAIRES AVEC LE GROUPE
+- Fournir un vrai broker/vhost, identifiants, permissions, TLS et politiques.
+- Valider exchanges/routing/queues et les deux bindings Emergency/Notification.
+- Tester ACK/returns, redelivery, DLQ, panne/redemarrage et durabilite sur ce broker.
+- Valider payloads v1, scope des champs, cycles creation/suppression, ordre/version
+  des evenements et politique de retention/outbox bloquees.
+- Order : regle CONFIRMEE, annulation avant creation et prevention de nouvelles
+  reservations apres annulation; autorisations et orchestration.
+- Consumer unknown/conflict en DLQ : procedure explicite d'analyse/reprise.
+- Migrer le schema prod avant lancement. Les commandes/migration sont dans les guides.
+- L'appel Inventory reel, l'identite REST, l'alignement distant Boot 4.2.0/Cloud
+  2026.0.0 et les autres integrations restent des travaux collectifs distincts.
+Le cote Supplier est implemente/teste dans le perimetre ci-dessus; aucune
+communication collective reussie ni garantie exactement une fois n'est inventee.
+
+REFERENCES PRIMAIRES
+Spring Boot 4.1, AMQP et starter :
+https://docs.spring.io/spring-boot/4.1/reference/messaging/amqp.html
+Spring AMQP, reprise et erreurs :
+https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html
+Spring AMQP, RabbitTemplate/confirmations :
+https://docs.spring.io/spring-amqp/reference/amqp/template.html
+RabbitMQ, dead-letter exchanges :
+https://www.rabbitmq.com/docs/dlx
+Les signatures utilisees ont aussi ete verifiees dans les bibliotheques locales
+4.1.2 resolues par Maven; les resultats sont ceux des tests et sondes indiques.
+Aucune phase suivante n'est commencee.

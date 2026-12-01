@@ -1,0 +1,123 @@
+RABBITMQ COTE SUPPLIER — PHASE 10 — GUIDE D'EXPLOITATION
+
+ETAT REEL
+Spring AMQP 4.1.2 est ajoute via spring-boot-starter-amqp gere par Boot 4.1.2.
+RabbitMQ/Erlang/Docker n'ont pas ete trouves sur ce poste; aucun broker installe.
+Producer/listener/Outbox/Inbox sont implementes; les ACK positifs, routage et DLQ
+sont testes par simulation, pas sur un vrai broker. Aucun autre service contacte.
+Les contrats et noms ci-dessous restent PROVISOIRES pour validation de groupe.
+
+ACTIVATION
+Executer depuis Backend/supplier-service avec JAVA_HOME pointant sur Java 17.
+dev importe .env prive; prod utilise l'environnement, sans import implicite .env.
+Ne pas ecraser le .env existant : recopier seulement les nouvelles cles utiles
+depuis .env.example et renseigner les identifiants localement.
+SUPPLIER_MESSAGING_ENABLED=false par defaut : pas de listener/poller RabbitMQ.
+L'ecriture Outbox reste TOUJOURS active dans les transactions metier.
+Pour activer le transport, fournir username/password non vides et un broker :
+RABBITMQ_HOST, RABBITMQ_PORT (5672 par defaut), RABBITMQ_VHOST,
+RABBITMQ_USERNAME, RABBITMQ_PASSWORD, puis SUPPLIER_MESSAGING_ENABLED=true.
+Aucun identifiant reel n'est present dans l'exemple ou ce guide.
+SSL : false par defaut en dev, true en prod. Ajuster RABBITMQ_SSL_ENABLED et le
+port au listener du broker; configurer les certificats/permissions avec l'administrateur.
+Les variables sont lues au demarrage : redemarrer apres modification.
+
+.\mvnw.cmd clean compile
+.\mvnw.cmd test
+.\mvnw.cmd spring-boot:run '-Dspring-boot.run.profiles=dev'
+
+TOPOLOGIE PROVISOIRE ET ISOLATION
+Exchange offres : supplier.provisoire.events (topic durable).
+Routing OffreModifiee : offre.modifiee.v1.
+Exchange entrant Order : supplier.provisoire.order.events (topic durable).
+Routing CommandeAnnulee : commande.annulee.v1.
+Queue Supplier : supplier.commandes-annulees.v1, durable.
+DLX : supplier.dlx (direct durable).
+DLQ : supplier.commandes-annulees.dlq, durable.
+Routing de rejet : supplier.commande.annulee.rejetee.
+Toutes ces valeurs sont configurables par les variables RABBITMQ_* de .env.example.
+RABBITMQ_DECLARE_TOPOLOGY=false permet de laisser l'administration declarer la
+topologie; aucune declaration n'a lieu quand le module entier est desactive.
+Ne pas activer contre un vhost partage avant accord sur noms, types et arguments.
+Supplier ne cree pas de queues au nom d'Emergency ou Notification. Chacun doit
+posseder sa propre queue liee a l'exchange des offres avec la routing key convenue.
+Sans aucune queue liee, mandatory/returns fait echouer la publication : l'outbox
+reste en attente, puis BLOQUE a la limite. Un ACK avec une queue liee ne prouve
+pas la presence ni le traitement des DEUX consommateurs : valider les bindings.
+Les declarations durables seules ne prouvent pas une garantie de DLX face a
+toutes les pannes du broker. Politiques/quorum/replication sont a convenir et tester.
+
+PUBLICATION FIABLE
+Offre et supplier_outbox sont ecrites dans la meme transaction MySQL.
+Prix/devise/stock/activation effectivement modifies -> evenement JSON immuable.
+Stock reserve, modifie, libere ou expire -> evenement de stock.
+Pas d'evenement pour creation/suppression d'offre, confirmation sans debit ou noop.
+Le publisher ne lit que des lignes commises. Une transaction annulee n'emet rien.
+Le worker verrouille une ligne TECHNIQUE, pas une ligne d'offre/reservation,
+pendant la tentative AMQP. Une transaction independante est utilisee par message.
+RabbitTemplate envoie le JSON deja stocke, sans double serialisation, avec
+contentType application/json, UTF-8, deliveryMode PERSISTENT, messageId=eventId.
+ACK correle + aucun retour mandatory -> PUBLIE. NACK/retour/timeout/panne -> echec.
+Crash apres ACK et avant commit SQL -> possible renvoi avec le meme eventId.
+C'est une livraison au moins une fois, pas une promesse d'exactement une fois.
+
+OUTBOX_POLL_INTERVAL_MS=1000 et OUTBOX_INITIAL_DELAY_MS=10000 par defaut.
+OUTBOX_BATCH_SIZE=20, OUTBOX_MAX_ATTEMPTS=5, OUTBOX_RETRY_MS=2000.
+RABBITMQ_CONFIRM_TIMEOUT_MS=3000; connexion socket configuree a 1000 ms.
+Le delai de confirmation n'est pas une limite globale de toute resolution DNS
+ou ouverture de canal. Ne pas le confondre avec un delai bout en bout garanti.
+Etat/counter/prochaine_tentative persistent : un redemarrage reprend EN_ATTENTE.
+Apres le maximum, BLOQUE conserve le message, sans nouvel essai automatique.
+Les deux threads de scheduling evitent qu'un envoi lent monopolise l'expiration.
+
+Surveillance SQL en lecture :
+SELECT etat, COUNT(*) FROM supplier_db.supplier_outbox GROUP BY etat;
+SELECT BIN_TO_UUID(id), tentatives, prochaine_tentative FROM supplier_db.supplier_outbox WHERE etat <> 'PUBLIE';
+Les logs signalent eventId, tentative, etat et type d'erreur, pas les credentials.
+La sante Actuator reste locale/MySQL : RabbitMQ absent ne coupe pas le CRUD.
+Il faut donc surveiller l'outbox et les logs pour la sante de la communication.
+
+Rearmement MANUEL cible apres correction du broker/routage (accord operateur) :
+UPDATE supplier_db.supplier_outbox SET etat='EN_ATTENTE', tentatives=0,
+prochaine_tentative=UTC_TIMESTAMP(6), version=version+1
+WHERE id=UUID_TO_BIN('EVENT_ID_A_REMPLACER') AND etat='BLOQUE';
+Garder eventId et payload; ne pas generer un nouvel identifiant pour masquer un retry.
+Ne pas purger les messages non publies. Retention des publies/inbox a definir :
+effacer une preuve de deduplication sans politique permettrait des reapplications.
+
+CONSOMMATION ET ANNULATIONS
+Payload CommandeAnnulee : eventId UUID, commandeIdExterne UUID,
+dateEvenement Instant ISO UTC, schemaVersion entier 1.
+UTF-8/application/json, corps <=65536 octets. Les en-tetes Java __TypeId__ sont ignores.
+Une version inconnue ou un payload invalide est rejete sans effet en base.
+Le service enregistre l'eventId et son empreinte dans supplier_inbox puis reutilise
+libererReservation() pour chaque ACTIVE de la commande dans la meme transaction.
+Les archives/terminales ne restituent rien. Meme eventId/contenu -> aucun second effet.
+Meme eventId avec autre contenu -> rejet. Deux receptions simultanees sont protegees
+par l'unicite inbox, les versions metier et le retry dans une nouvelle transaction.
+Une CONFIRMEE bloque atomiquement l'annulation complete : aucun stock rendu et
+aucun faux receipt. Regle de compensation/annulation a valider avec Order.
+Commande inconnue -> rejet/DLQ; arbitrer l'ordre arrivee annulation/creation.
+
+RABBITMQ_CONSUMER_MAX_RETRIES=2 signifie 3 tentatives au total, 200 ms entre essais.
+Les conflits metier explicites ne sont pas retries automatiquement. Apres epuisement
+technique, rejet sans requeue; la queue a une DLX vers une DLQ SANS retour automatique.
+AUTO acknowledgement signifie ack apres succes du listener, donc apres commit SQL.
+Si l'ack est perdu apres commit, la redelivery retrouve l'inbox et ne restitue rien.
+La reconnexion au broker par le container n'est pas une reconsommation infinie
+d'un meme message. La DLQ exige une analyse et une reprise ciblee, jamais un
+rebouclage automatique des erreurs metier CONFIRMEE ou des versions inconnues.
+Supplier n'interdit pas encore une nouvelle reservation avec nouvelle cle pour
+une commande precedemment annulee : orchestration et trace de commande a decider.
+
+SCHEMA / TESTS / LIMITES
+Deux tables techniques JPA : supplier_outbox et supplier_inbox; deux entites
+METIER principales inchangees. Migration manuelle : schema/PHASE10_MIGRATION.sql.
+dev/update a cree ces tables; prod/validate exige leur presence avant demarrage.
+Les tests Maven desactivent le transport de fond, sans desactiver aucun test.
+Les nouveaux tests verifient enregistrement du listener/topologie/retry avec mocks,
+et MySQL reel pour stock, inbox/outbox, rollback, concurrence et reprise.
+Les tests n'ont pas contacte Order, Emergency ou Notification.
+Valider sur vrai broker : permissions/TLS, declarations, ACK/returns, durabilite,
+DLQ effective, redelivery apres panne, et les deux queues destinataires.
+Aucun autre microservice, Eureka/Gateway/Keycloak ou Docker n'est modifie.
