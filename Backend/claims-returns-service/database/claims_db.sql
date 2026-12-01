@@ -5,7 +5,7 @@
 -- Connection
 --   PostgreSQL host / port : localhost : 5432          (docker-compose service "claims-postgres")
 --   Database               : claims_db
---   User / password        : postgres / postgres        (override with DB_USERNAME / DB_PASSWORD)
+--   User / password        : postgres / root            (override with DB_USERNAME / DB_PASSWORD)
 --   JDBC URL               : jdbc:postgresql://localhost:5432/claims_db   (override with DB_URL)
 --   psql                   : psql -h localhost -p 5432 -U postgres -d claims_db
 --
