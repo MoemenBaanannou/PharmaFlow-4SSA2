@@ -1,0 +1,75 @@
+<div class="campaign-list-container">
+  <div class="page-header">
+    <div class="header-left">
+      <h2>Campagnes</h2>
+      <p class="subtitle">Gérez vos campagnes pharmaceutiques</p>
+    </div>
+    <a routerLink="/campaigns/new" class="btn-primary">
+      <span>+</span> Nouvelle campagne
+    </a>
+  </div>
+
+  <div class="filters">
+    @for (status of statusOptions; track status) {
+      <button
+        class="filter-chip"
+        [class.active]="selectedStatus() === status"
+        (click)="filterByStatus(status)"
+      >
+        {{ getFilterLabel(status) }}
+      </button>
+    }
+  </div>
+
+  @if (loading()) {
+    <div class="loading-state">
+      <div class="spinner"></div>
+      <p>Chargement des campagnes...</p>
+    </div>
+  } @else if (filteredCampaigns().length === 0) {
+    <div class="empty-state">
+      <span class="empty-icon">📋</span>
+      <h3>Aucune campagne trouvée</h3>
+      <p>Créez votre première campagne pour commencer</p>
+      <a routerLink="/campaigns/new" class="btn-primary">Créer une campagne</a>
+    </div>
+  } @else {
+    <div class="campaigns-grid">
+      @for (campaign of filteredCampaigns(); track campaign.id) {
+        <div class="campaign-card">
+          <div class="card-header">
+            <span class="badge" [attr.data-status]="campaign.status">
+              {{ getStatusLabel(campaign.status) }}
+            </span>
+            <div class="card-actions">
+              <a [routerLink]="['/campaigns', campaign.id, 'edit']" class="action-btn" title="Modifier">
+                ✏️
+              </a>
+              <button class="action-btn" title="Supprimer" (click)="deleteCampaign(campaign.id!, $event)">
+                🗑️
+              </button>
+            </div>
+          </div>
+          <a [routerLink]="['/campaigns', campaign.id]" class="card-body">
+            <h3 class="card-title">{{ campaign.title }}</h3>
+            <p class="card-description">{{ campaign.description }}</p>
+            <div class="card-meta">
+              <div class="meta-item">
+                <span class="meta-icon">📅</span>
+                <span>{{ formatDate(campaign.startDate) }} — {{ formatDate(campaign.endDate) }}</span>
+              </div>
+              <div class="meta-item">
+                <span class="meta-icon">📍</span>
+                <span>{{ campaign.targetRegion }}</span>
+              </div>
+              <div class="meta-item">
+                <span class="meta-icon">💰</span>
+                <span>{{ campaign.budget | number:'1.0-0' }} MAD</span>
+              </div>
+            </div>
+          </a>
+        </div>
+      }
+    </div>
+  }
+</div>

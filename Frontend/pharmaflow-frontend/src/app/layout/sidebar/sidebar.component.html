@@ -1,0 +1,32 @@
+<aside class="sidebar">
+  <div class="sidebar-header">
+    <div class="logo">
+      <span class="logo-icon">💊</span>
+      <span class="logo-text">PharmaFlow</span>
+    </div>
+    <p class="logo-subtitle">Campaign Manager</p>
+  </div>
+
+  <nav class="sidebar-nav">
+    @for (item of menuItems; track item.route) {
+      <a
+        class="nav-item"
+        [routerLink]="item.route"
+        routerLinkActive="active"
+      >
+        <span class="nav-icon">{{ item.icon }}</span>
+        <span class="nav-label">{{ item.label }}</span>
+      </a>
+    }
+  </nav>
+
+  <div class="sidebar-footer">
+    <div class="user-info">
+      <div class="user-avatar">PF</div>
+      <div class="user-details">
+        <span class="user-name">Admin</span>
+        <span class="user-role">Gestionnaire</span>
+      </div>
+    </div>
+  </div>
+</aside>

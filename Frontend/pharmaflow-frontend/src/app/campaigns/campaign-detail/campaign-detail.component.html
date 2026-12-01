@@ -1,0 +1,105 @@
+@if (loading()) {
+  <div class="loading-state">
+    <div class="spinner"></div>
+    <p>Chargement...</p>
+  </div>
+} @else if (campaign(); as c) {
+  <div class="detail-container">
+    <div class="breadcrumb">
+      <a routerLink="/campaigns" class="breadcrumb-link">Campagnes</a>
+      <span class="breadcrumb-sep">›</span>
+      <span class="breadcrumb-current">{{ c.title }}</span>
+    </div>
+
+    <div class="detail-header">
+      <div class="header-info">
+        <div class="title-row">
+          <h2>{{ c.title }}</h2>
+          <span class="badge" [attr.data-status]="c.status">
+            {{ getStatusLabel(c.status) }}
+          </span>
+        </div>
+        <p class="description">{{ c.description }}</p>
+      </div>
+      <div class="header-actions">
+        <a [routerLink]="['/campaigns', c.id, 'edit']" class="btn-secondary">✏️ Modifier</a>
+      </div>
+    </div>
+
+    <div class="info-cards">
+      <div class="info-card">
+        <span class="info-icon">📅</span>
+        <div class="info-content">
+          <span class="info-label">Date de début</span>
+          <span class="info-value">{{ formatDate(c.startDate) }}</span>
+        </div>
+      </div>
+      <div class="info-card">
+        <span class="info-icon">📅</span>
+        <div class="info-content">
+          <span class="info-label">Date de fin</span>
+          <span class="info-value">{{ formatDate(c.endDate) }}</span>
+        </div>
+      </div>
+      <div class="info-card">
+        <span class="info-icon">📍</span>
+        <div class="info-content">
+          <span class="info-label">Région cible</span>
+          <span class="info-value">{{ c.targetRegion }}</span>
+        </div>
+      </div>
+      <div class="info-card">
+        <span class="info-icon">💰</span>
+        <div class="info-content">
+          <span class="info-label">Budget</span>
+          <span class="info-value">{{ c.budget }} MAD</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="events-section">
+      <div class="section-header">
+        <h3>Événements ({{ events().length }})</h3>
+        <a [routerLink]="['/campaigns', campaignId, 'events', 'new']" class="btn-primary-sm">
+          + Nouvel événement
+        </a>
+      </div>
+
+      @if (events().length === 0) {
+        <div class="empty-state">
+          <span class="empty-icon">📅</span>
+          <h4>Aucun événement</h4>
+          <p>Ajoutez des événements à cette campagne</p>
+        </div>
+      } @else {
+        <div class="events-grid">
+          @for (event of events(); track event.id) {
+            <div class="event-card">
+              <div class="event-card-header">
+                <span class="badge" [attr.data-status]="event.status">
+                  {{ getStatusLabel(event.status) }}
+                </span>
+                <div class="event-actions">
+                  <a [routerLink]="['/campaigns', campaignId, 'events', event.id]" class="action-btn" title="Détails">👁️</a>
+                  <a [routerLink]="['/campaigns', campaignId, 'events', event.id, 'edit']" class="action-btn" title="Modifier">✏️</a>
+                  <button class="action-btn" (click)="deleteEvent(event.id!)" title="Supprimer">🗑️</button>
+                </div>
+              </div>
+              <h4 class="event-title">{{ event.title }}</h4>
+              <p class="event-desc">{{ event.description }}</p>
+              <div class="event-meta">
+                <span>📅 {{ formatDate(event.eventDate) }}</span>
+                <span>📍 {{ event.location }}</span>
+                <span>👥 {{ event.maxParticipants }} places</span>
+              </div>
+              <div class="event-speaker">
+                <span class="speaker-label">Intervenant:</span>
+                <span>{{ event.speakerName }} — {{ event.speakerTitle }}</span>
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  </div>
+}
