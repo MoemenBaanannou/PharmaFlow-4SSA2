@@ -36,7 +36,8 @@ public class PublicationOutboxService {
             publishers.getObject().publier(message);
             message.publier(horloge.instant());
         } catch (RuntimeException exception) {
-            message.echouer(horloge.instant(), proprietes.publicationMaxAttempts(), proprietes.publicationRetryMillis());
+            message.echouer(horloge.instant(), proprietes.publicationMaxAttempts(), proprietes.publicationRetryMillis(),
+                    proprietes.publicationRetryMaxMillis());
             LOGGER.warn("Outbox {} tentative {} : {} ({}).", id, message.getTentatives(),
                     message.getEtat(), exception.getClass().getSimpleName());
         }

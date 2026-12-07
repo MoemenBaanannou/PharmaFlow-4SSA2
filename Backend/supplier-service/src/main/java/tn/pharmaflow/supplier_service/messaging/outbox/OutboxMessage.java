@@ -42,8 +42,17 @@ public class OutboxMessage {
 
     public void commencerTentative() { tentatives++; }
     public void publier(Instant date) { etat = Etat.PUBLIE; publieLe = date; }
-    public void echouer(Instant maintenant, int maximum, long delaiMillis) {
+    // Backoff exponentiel plafonne : delai, 2x, 4x... jusqu au plafond, pour survivre a une panne
+    // de broker de plusieurs minutes sans passer trop vite en BLOQUE (reprise manuelle).
+    public void echouer(Instant maintenant, int maximum, long delaiMillis, long delaiMaxMillis) {
         etat = tentatives >= maximum ? Etat.BLOQUE : Etat.EN_ATTENTE;
-        prochaineTentative = maintenant.plusMillis(delaiMillis);
+        prochaineTentative = maintenant.plusMillis(delaiApresEchec(tentatives, delaiMillis, delaiMaxMillis));
+    }
+
+    static long delaiApresEchec(int tentatives, long delaiMillis, long delaiMaxMillis) {
+        long plafond = Math.max(delaiMillis, delaiMaxMillis);
+        int doublements = Math.max(0, Math.min(tentatives - 1, 62));
+        if (delaiMillis > (plafond >> doublements)) return plafond;
+        return Math.min(plafond, delaiMillis << doublements);
     }
 }

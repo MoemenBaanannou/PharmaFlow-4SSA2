@@ -1,4 +1,4 @@
-RABBITMQ COTE SUPPLIER — PHASE 10 — GUIDE D'EXPLOITATION
+﻿RABBITMQ COTE SUPPLIER â€” PHASE 10 â€” GUIDE D'EXPLOITATION
 
 ETAT REEL
 Spring AMQP 4.1.2 est ajoute via spring-boot-starter-amqp gere par Boot 4.1.2.
@@ -62,7 +62,10 @@ Crash apres ACK et avant commit SQL -> possible renvoi avec le meme eventId.
 C'est une livraison au moins une fois, pas une promesse d'exactement une fois.
 
 OUTBOX_POLL_INTERVAL_MS=1000 et OUTBOX_INITIAL_DELAY_MS=10000 par defaut.
-OUTBOX_BATCH_SIZE=20, OUTBOX_MAX_ATTEMPTS=5, OUTBOX_RETRY_MS=2000.
+OUTBOX_BATCH_SIZE=20, OUTBOX_MAX_ATTEMPTS=10, OUTBOX_RETRY_MS=2000,
+OUTBOX_RETRY_MAX_MS=300000 : backoff exponentiel plafonne (2 s, 4 s, 8 s... 5 min).
+Le 10e echec arrive apres environ 13 min 30 de panne continue. Avant (5 essais
+toutes les 2 s), un arret reel du broker de ~20 s suffisait a BLOQUER un evenement.
 RABBITMQ_CONFIRM_TIMEOUT_MS=3000; connexion socket configuree a 1000 ms.
 Le delai de confirmation n'est pas une limite globale de toute resolution DNS
 ou ouverture de canal. Ne pas le confondre avec un delai bout en bout garanti.

@@ -23,5 +23,7 @@ public record MessagingProperties(
         @DefaultValue("2000") @Min(1) long publicationRetryMillis,
         @DefaultValue("3000") @Min(1) long confirmTimeoutMillis,
         @DefaultValue("2") @Min(0) @Max(9) int consumerMaxRetries,
-        @DefaultValue("200") @Min(0) long consumerRetryMillis) {
+        @DefaultValue("200") @Min(0) long consumerRetryMillis,
+        // Plafond du backoff exponentiel de l Outbox (le delai double a chaque echec).
+        @DefaultValue("300000") @Min(1) long publicationRetryMaxMillis) {
 }

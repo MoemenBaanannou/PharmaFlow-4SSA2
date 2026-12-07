@@ -33,7 +33,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Import({HorlogeTestConfig.class, MessagingIntegrationTests.PublisherConfig.class})
 @TestPropertySource(properties = {"supplier.messaging.publication-max-attempts=3",
-        "supplier.messaging.publication-retry-millis=1000"})
+        "supplier.messaging.publication-retry-millis=1000",
+        "supplier.messaging.publication-retry-max-millis=1000"})
 class MessagingIntegrationTests extends SupportIntegrationService {
     @Autowired private ReservationOffreService reservations;
     @Autowired private AnnulationCommandeService annulations;

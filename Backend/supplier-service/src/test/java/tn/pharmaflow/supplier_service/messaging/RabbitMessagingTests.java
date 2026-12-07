@@ -43,7 +43,7 @@ class RabbitMessagingTests {
         return new MessagingProperties("supplier.provisoire.events", "supplier.provisoire.order.events",
                 "offre.modifiee.v1", "commande.annulee.v1", "supplier.commandes-annulees.v1",
                 "supplier.dlx", "supplier.commandes-annulees.dlq", "supplier.commande.annulee.rejetee",
-                20, 5, 2000, 10, 2, 0);
+                20, 5, 2000, 10, 2, 0, 300000);
     }
 
     private OutboxMessage message() {
