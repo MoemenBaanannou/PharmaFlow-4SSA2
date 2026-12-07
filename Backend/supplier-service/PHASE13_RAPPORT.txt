@@ -83,3 +83,27 @@ les dossiers locaux _keycloak-local et _integration a cote du clone.
 89bb2f5 tests isoles du .env local + nettoyage Outbox des tests
 cd9af0f backoff exponentiel plafonne de l'Outbox
 Push : impossible depuis ce poste (pas d'identifiants GitHub). Les commits sont locaux.
+
+9. FRONTEND ANGULAR (Frontend/pharmaflow-frontend, module src/app/features/supplier)
+Outils : Node.js 24.23.0 LTS portable (hors depot), npm ci (package-lock inchange).
+npm run build : OK. npm test : 22 tests OK (client HTTP simule, erreurs, PKCE).
+Essai REEL dans un navigateur (ng serve + proxy -> Supplier 8081, Keycloak local,
+Inventory reel via Eureka), client Keycloak public pharmaflow-frontend (PKCE S256) :
+- fournisseur1 : connexion Keycloak -> "Mes offres" avec ses vraies offres ;
+  creation sur medicament 999999 -> message 404 "absent du referentiel Inventory" ;
+  creation sur le medicament 1 -> offre creee ; modification du prix -> OK ;
+  modification concurrente faite par un autre client puis enregistrement -> 412
+  affiche avec "Recharger", rechargement -> nouvelles valeurs ; offre de
+  fournisseur2 -> avertissement puis 403 renvoye par Supplier ; disponibilite ;
+  desactivation ; suppression (204).
+- pharmacien1 : arrive sur le catalogue (lecture + disponibilite : "Non disponible
+  pour 150") ; message "commander via Order" ; acces a /supplier/offres/nouvelle
+  redirige vers le catalogue ; deconnexion sans page de confirmation.
+Non verifie : passage par la Gateway (route incompatible, voir point 6) ;
+parcours de commande (Order) ; affichage mobile seulement prevu en CSS.
+Constat d'environnement : Inventory s'enregistrait dans Eureka avec l'IP
+169.254.x d'un adaptateur VMware injoignable (prefer-ip-address) -> Supplier
+repondait 503 (timeout). Contourne localement par EUREKA_INSTANCE_IPADDRESS=127.0.0.1
+au lancement d'Inventory (code Inventory non modifie). A signaler au responsable
+Inventory (spring.cloud.inetutils.preferred-networks ou ignored-interfaces).
+Cela explique aussi le 503 isole observe au point 3.
