@@ -31,7 +31,7 @@ abstract class SupportIntegrationService {
     protected final List<UUID> offresCreees = new ArrayList<>();
 
     protected OffreProduit nouvelleOffre(int stock) {
-        OffreProduit offre = offres.creerOffre(UUID.randomUUID(), fournisseur,
+        OffreProduit offre = offres.creerOffre(tn.pharmaflow.supplier_service.testconfig.IdsTest.medicament(), fournisseur,
                 new BigDecimal("12.5000"), "EUR", stock);
         offresCreees.add(offre.getId());
         return offre;

@@ -411,10 +411,10 @@
           {
             "name": "medicamentIdExterne",
             "in": "path",
-            "description": "Identifiant UUID medicamentIdExterne",
+            "description": "Identifiant Long du medicament dans Pharmacy Inventory",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/UUID"
+              "$ref": "#/components/schemas/MedicamentId"
             }
           }
         ],
@@ -1372,6 +1372,12 @@
   },
   "components": {
     "schemas": {
+      "MedicamentId": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1,
+        "description": "Identifiant Long du medicament dans Pharmacy Inventory (pas de cle etrangere entre bases)."
+      },
       "UUID": {
         "type": "string",
         "format": "uuid"
@@ -1432,7 +1438,7 @@
         "additionalProperties": false,
         "properties": {
           "medicamentIdExterne": {
-            "$ref": "#/components/schemas/UUID"
+            "$ref": "#/components/schemas/MedicamentId"
           },
           "prixUnitaire": {
             "$ref": "#/components/schemas/Prix"
@@ -1482,7 +1488,7 @@
             "$ref": "#/components/schemas/UUID"
           },
           "medicamentIdExterne": {
-            "$ref": "#/components/schemas/UUID"
+            "$ref": "#/components/schemas/MedicamentId"
           },
           "fournisseurUserId": {
             "$ref": "#/components/schemas/UUID"
@@ -1814,9 +1820,10 @@
     }
   },
   "x-inventory-contract": {
-    "status": "PROVISOIRE - A VALIDER",
+    "status": "CONTRAT DE LA BRANCHE Pharmacy-Inventory-Service",
     "document": "CONTRAT_INVENTORY_PROVISOIRE.txt",
-    "route": "GET ${INVENTORY_URL}${INVENTORY_MEDICAMENTS_PATH}/{id}",
+    "serviceId": "pharmacy-inventory-service",
+    "route": "GET ${INVENTORY_URL}${INVENTORY_MEDICAMENTS_PATH}/{id}/exists -> true/false",
     "defaultPath": "/api/medicaments",
     "realCommunicationVerified": false
   },

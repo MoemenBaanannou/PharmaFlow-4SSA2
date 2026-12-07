@@ -26,13 +26,13 @@ class OffreProduitServiceTests extends SupportIntegrationService {
 
     @Test
     void refuseLesDonneesInvalidesSansEcriture() {
-        assertThrows(BusinessException.class, () -> offres.creerOffre(UUID.randomUUID(), fournisseur,
+        assertThrows(BusinessException.class, () -> offres.creerOffre(tn.pharmaflow.supplier_service.testconfig.IdsTest.medicament(), fournisseur,
                 BigDecimal.ZERO, "EUR", 1));
-        assertThrows(BusinessException.class, () -> offres.creerOffre(UUID.randomUUID(), fournisseur,
+        assertThrows(BusinessException.class, () -> offres.creerOffre(tn.pharmaflow.supplier_service.testconfig.IdsTest.medicament(), fournisseur,
                 BigDecimal.ONE, "EUR", -1));
         assertThrows(BusinessException.class, () -> offres.creerOffre(null, fournisseur,
                 BigDecimal.ONE, "EUR", 1));
-        assertThrows(BusinessException.class, () -> offres.creerOffre(UUID.randomUUID(), fournisseur,
+        assertThrows(BusinessException.class, () -> offres.creerOffre(tn.pharmaflow.supplier_service.testconfig.IdsTest.medicament(), fournisseur,
                 BigDecimal.ONE, "eur", 1));
         assertTrue(offres.listerOffresFournisseur(fournisseur).isEmpty());
     }

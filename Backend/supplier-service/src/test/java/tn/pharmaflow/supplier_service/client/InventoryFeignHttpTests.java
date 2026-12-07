@@ -2,7 +2,6 @@ package tn.pharmaflow.supplier_service.client;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -24,6 +23,7 @@ import org.springframework.test.context.ActiveProfiles;
 import tn.pharmaflow.supplier_service.config.InventoryProperties;
 import tn.pharmaflow.supplier_service.exception.InventoryException;
 import tn.pharmaflow.supplier_service.service.InventoryVerificationService;
+import tn.pharmaflow.supplier_service.testconfig.IdsTest;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -38,7 +38,7 @@ class InventoryFeignHttpTests {
     private InventoryClient client;
     private String url;
     private boolean actif;
-    private final UUID id = UUID.randomUUID();
+    private final Long id = IdsTest.medicament();
     private final AtomicInteger appels = new AtomicInteger();
     private final AtomicReference<Scenario> scenario = new AtomicReference<>();
     private final AtomicReference<String> chemin = new AtomicReference<>();
@@ -52,7 +52,8 @@ class InventoryFeignHttpTests {
         serveur = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         executants = Executors.newCachedThreadPool();
         serveur.setExecutor(executants);
-        scenario.set(new Scenario(200, "{\"id\":\"" + id + "\",\"nom\":\"Champ supplementaire\"}", 0));
+        // Contrat Pharmacy Inventory : GET /api/medicaments/{id}/exists -> 200 true/false.
+        scenario.set(new Scenario(200, "true", 0));
         serveur.createContext("/", echange -> {
             appels.incrementAndGet();
             chemin.set(echange.getRequestURI().getPath());
@@ -96,26 +97,26 @@ class InventoryFeignHttpTests {
     }
 
     @Test
-    void decodeUnMedicamentEtIgnoreLesChampsNonUtilises() {
+    void decodeLaReponseTrueDuContratExists() {
         verification.verifierMedicament(id);
-        assertEquals("/api/medicaments/" + id, chemin.get());
+        assertEquals("/api/medicaments/" + id + "/exists", chemin.get());
         assertTrue(accept.get().contains("application/json"));
         assertEquals(1, appels.get());
     }
 
     @Test
-    void traduitUn404MetierValideEn404Supplier() {
-        scenario.set(new Scenario(404, "{\"code\":\"MEDICAMENT_INTROUVABLE\",\"id\":\"" + id + "\"}", 0));
+    void traduitUneReponseFalseEn404Supplier() {
+        scenario.set(new Scenario(200, "false", 0));
         InventoryException erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(id));
         assertEquals(404, erreur.getStatutHttp());
-        assertEquals(404, erreur.getStatutDistant());
+        assertEquals(200, erreur.getStatutDistant());
         assertEquals("MEDICAMENT_INTROUVABLE", erreur.getCode());
     }
 
     @Test
     void neConfondPasUn404DeRouteAvecUnMedicamentAbsent() {
         for (String corps : new String[] {"{\"status\":404,\"error\":\"Not Found\"}", "<html>Not Found</html>",
-                "{\"code\":\"MEDICAMENT_INTROUVABLE\",\"id\":\"" + UUID.randomUUID() + "\"}"}) {
+                "false"}) {
             scenario.set(new Scenario(404, corps, 0));
             InventoryException erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(id));
             assertEquals(502, erreur.getStatutHttp());
@@ -152,8 +153,8 @@ class InventoryFeignHttpTests {
     }
 
     @Test
-    void refuseJsonInvalideIdentifiantAbsentOuDifferentEtReponseVide() {
-        for (String corps : new String[] {"{", "{}", "{\"id\":\"" + UUID.randomUUID() + "\"}"}) {
+    void refuseJsonInvalideBooleenAbsentEtReponseVide() {
+        for (String corps : new String[] {"{", "{}", "null", "[true]"}) {
             scenario.set(new Scenario(200, corps, 0));
             InventoryException erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(id));
             assertEquals(502, erreur.getStatutHttp());
@@ -165,7 +166,7 @@ class InventoryFeignHttpTests {
 
     @Test
     void appliqueLeTimeoutSansNouvelleTentativeAutomatique() {
-        scenario.set(new Scenario(200, "{\"id\":\"" + id + "\"}", 700));
+        scenario.set(new Scenario(200, "true", 700));
         InventoryException erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(id));
         assertEquals(503, erreur.getStatutHttp());
         assertEquals("INVENTORY_TIMEOUT", erreur.getCode());

@@ -57,7 +57,7 @@ class ReservationCrudRestTests {
     }
 
     private OffreProduit offre() {
-        return offres.creerOffre(UUID.randomUUID(), fournisseur, new BigDecimal("12.5000"), "TND", 100);
+        return offres.creerOffre(tn.pharmaflow.supplier_service.testconfig.IdsTest.medicament(), fournisseur, new BigDecimal("12.5000"), "TND", 100);
     }
 
     private ReservationOffre reserver(OffreProduit offre) {

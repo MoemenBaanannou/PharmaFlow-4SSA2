@@ -1,6 +1,5 @@
 package tn.pharmaflow.supplier_service.testconfig;
 
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Function;
@@ -12,7 +11,6 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tn.pharmaflow.supplier_service.client.InventoryClient;
 import tn.pharmaflow.supplier_service.config.InventoryProperties;
-import tn.pharmaflow.supplier_service.dto.inventory.InventoryMedicamentResponseDTO;
 
 // Cette configuration existe uniquement dans src/test et preserve les anciens tests.
 @Configuration(proxyBeanMethods = false)
@@ -31,22 +29,23 @@ public class InventoryTestConfig {
     }
 
     public static class ClientSimule implements InventoryClient {
-        private final ConcurrentMap<UUID, Function<UUID, InventoryMedicamentResponseDTO>> scenarios = new ConcurrentHashMap<>();
+        private final ConcurrentMap<Long, Function<Long, Boolean>> scenarios = new ConcurrentHashMap<>();
 
-        public void definir(UUID id, Function<UUID, InventoryMedicamentResponseDTO> scenario) {
+        public void definir(Long id, Function<Long, Boolean> scenario) {
             scenarios.put(id, scenario);
         }
 
-        public void retirer(UUID id) {
+        public void retirer(Long id) {
             scenarios.remove(id);
         }
 
         @Override
-        public InventoryMedicamentResponseDTO consulterMedicament(UUID id) {
+        public Boolean medicamentExiste(Long id) {
             if (TransactionSynchronizationManager.isActualTransactionActive()) {
                 throw new AssertionError("Un appel Inventory ne doit pas etre fait dans une transaction MySQL active.");
             }
-            return scenarios.getOrDefault(id, InventoryMedicamentResponseDTO::new).apply(id);
+            // Par defaut, le medicament existe (reponse true du contrat /exists).
+            return scenarios.getOrDefault(id, demande -> Boolean.TRUE).apply(id);
         }
     }
 }

@@ -71,7 +71,7 @@ public class OffreProduitController {
     }
 
     @GetMapping("/medicament/{medicamentIdExterne}")
-    public List<OffreProduitResponseDTO> parMedicament(@PathVariable UUID medicamentIdExterne) {
+    public List<OffreProduitResponseDTO> parMedicament(@PathVariable Long medicamentIdExterne) {
         return api.parMedicament(medicamentIdExterne);
     }
 

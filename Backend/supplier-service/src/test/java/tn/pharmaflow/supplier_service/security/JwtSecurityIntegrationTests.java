@@ -114,10 +114,10 @@ class JwtSecurityIntegrationTests {
         return signer(claims().subject("service-account-non-uuid").claim("azp", client).claim("scope", scope));
     }
     private OffreProduit offre() {
-        return offres.creerOffre(UUID.randomUUID(), fournisseur, new BigDecimal("12.50"), "TND", 100);
+        return offres.creerOffre(tn.pharmaflow.supplier_service.testconfig.IdsTest.medicament(), fournisseur, new BigDecimal("12.50"), "TND", 100);
     }
     private String creation() throws Exception {
-        return json.writeValueAsString(new OffreProduitRequestDTO(UUID.randomUUID(), new BigDecimal("10"), "TND", 100));
+        return json.writeValueAsString(new OffreProduitRequestDTO(tn.pharmaflow.supplier_service.testconfig.IdsTest.medicament(), new BigDecimal("10"), "TND", 100));
     }
     @Test void sansJwtRetourne401StructureSansDetails() throws Exception {
         mvc.perform(get("/api/offres")).andExpect(status().isUnauthorized())

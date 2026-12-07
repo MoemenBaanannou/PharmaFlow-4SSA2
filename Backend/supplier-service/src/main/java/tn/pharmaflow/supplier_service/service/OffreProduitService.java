@@ -45,7 +45,7 @@ public class OffreProduitService {
     }
 
     @Transactional(propagation = Propagation.NEVER)
-    public OffreProduit creerOffre(UUID medicamentIdExterne, UUID fournisseurUserId,
+    public OffreProduit creerOffre(Long medicamentIdExterne, UUID fournisseurUserId,
             BigDecimal prixUnitaire, String devise, Integer quantiteDisponible) {
         OffreProduit offre = new OffreProduit(medicamentIdExterne, fournisseurUserId,
                 prixUnitaire, devise, quantiteDisponible);
@@ -71,7 +71,7 @@ public class OffreProduitService {
         return offres.findByActiveTrue();
     }
 
-    public List<OffreProduit> rechercherParMedicament(UUID medicamentIdExterne) {
+    public List<OffreProduit> rechercherParMedicament(Long medicamentIdExterne) {
         return offres.findByMedicamentIdExterne(ValidationMetier.requis(medicamentIdExterne, "medicamentIdExterne"));
     }
 

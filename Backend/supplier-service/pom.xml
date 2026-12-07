@@ -134,6 +134,11 @@
 						<supplier.security.order-client-ids>order-tests</supplier.security.order-client-ids>
 						<supplier.security.emergency-client-ids>emergency-tests</supplier.security.emergency-client-ids>
 						<supplier.security.monitoring-client-ids>monitoring-tests</supplier.security.monitoring-client-ids>
+						<!-- Fixed test identity mapping: a developer's local .env (dev profile) must not change test results. -->
+						<supplier.security.fournisseur-id-claim>fournisseur_user_id</supplier.security.fournisseur-id-claim>
+						<supplier.security.fournisseur-role>FOURNISSEUR</supplier.security.fournisseur-role>
+						<supplier.security.pharmacien-role>PHARMACIEN</supplier.security.pharmacien-role>
+						<supplier.security.administrateur-role>ADMINISTRATEUR</supplier.security.administrateur-role>
 						<!-- Test scheduling separately, without background jobs racing the fixtures. -->
 						<supplier.reservations.expiration.enabled>false</supplier.reservations.expiration.enabled>
 						<supplier.messaging.enabled>false</supplier.messaging.enabled>

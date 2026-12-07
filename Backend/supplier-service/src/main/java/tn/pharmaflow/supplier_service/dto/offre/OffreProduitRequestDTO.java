@@ -11,7 +11,7 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 
 public record OffreProduitRequestDTO(
-        @NotNull UUID medicamentIdExterne,
+        @NotNull @Positive Long medicamentIdExterne,
         @NotNull @Positive @Digits(integer = 15, fraction = 4) BigDecimal prixUnitaire,
         @NotBlank @Pattern(regexp = "[A-Z]{3}") String devise,
         @NotNull @PositiveOrZero Integer quantiteDisponible) {

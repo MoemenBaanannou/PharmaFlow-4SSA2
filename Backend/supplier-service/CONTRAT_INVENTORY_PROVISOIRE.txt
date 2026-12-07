@@ -1,78 +1,46 @@
-Proposition de contrat REST Supplier vers Pharmacy Inventory
+Contrat REST Supplier vers Pharmacy Inventory
 
-STATUT : PROVISOIRE, A VALIDER ET A IMPLEMENTER PAR LE RESPONSABLE INVENTORY.
-Ce fichier ne décrit pas un endpoint déjà disponible.
+STATUT (7 decembre 2026) : aligne sur le code REEL de la branche
+Pharmacy-Inventory-Service (commit deb56ac). Le nom du fichier est conserve
+pour garder les liens des anciens rapports. Aucun fichier Inventory n'a ete modifie.
 
-Constats au 30 novembre 2026
+Ce que fait reellement Pharmacy Inventory
+- spring.application.name = pharmacy-inventory-service (nom Eureka).
+- Port 8082, PostgreSQL inventory_db, Spring Boot 4.2.0 / Cloud 2026.0.0.
+- Identifiant des medicaments : Long (cle auto-incrementee).
+- Aucune securite (pas de Resource Server) dans cette branche.
+- Endpoint prevu pour Supplier (commentaire dans MedicamentController) :
 
-La copie locale possède pharmacy-service et inventory-service, sans Controller,
-entité ou DTO métier. La révision distante 46ece09555a6234112289bd4e18ba9e8ab649287
-retire pharmacy-service et conserve inventory-service, toujours sans API métier.
-Cette révision configure inventory-service sur le port 8082, avec Java 17,
-Spring Boot 4.2.0 et Spring Cloud 2026.0.0. Le port est une configuration lue
-dans Git, pas la preuve d'un serveur ou d'un endpoint démarré.
+  GET /api/medicaments/{id}/exists
+  -> HTTP 200, corps JSON true ou false (medicamentRepository.existsById).
 
-Supplier local conserve Java 17, Spring Boot 4.1.2 et Spring Cloud 2025.1.2.
-Les services communiquent par HTTP/JSON et peuvent utiliser des versions
-internes différentes si le contrat d'échange reste compatible.
+Consequences cote Supplier
+- medicamentIdExterne est un Long strictement positif (entite, DTO, route
+  /api/offres/medicament/{medicamentIdExterne}, OpenAPI). Toujours aucune cle
+  etrangere entre les bases : seule la valeur est conservee.
+- Migration prod : schema/PHASE13_MIGRATION.sql (BINARY(16) -> BIGINT).
+- Le client Feign appelle {INVENTORY_URL ou lb://pharmacy-inventory-service}
+  {INVENTORY_MEDICAMENTS_PATH}/{id}/exists, hors transaction SQL, avec timeouts.
 
-Requête proposée
+Traduction des reponses (aucun succes fictif)
+- 200 true  : medicament existant, l'offre peut etre creee/reactivee.
+- 200 false : Supplier 404 MEDICAMENT_INTROUVABLE, aucune offre creee.
+- 200 vide, null ou JSON non booleen : Supplier 502 INVENTORY_REPONSE_INVALIDE.
+- 404 : Supplier 502 INVENTORY_CONTRAT_INVALIDE. Avec /exists, un 404 signifie
+  une route absente (mauvais prefixe/version), jamais un medicament absent.
+- 400 / 401 / 403 : Supplier 502 (requete, authentification, acces).
+- 408, 504 : Supplier 503 timeout ; 429 : 503 saturation ; 5xx : 503.
+- Connexion impossible ou delai reseau depasse : Supplier 503.
+- URL absente et decouverte desactivee : Supplier 503 INVENTORY_NON_CONFIGURE.
 
-GET {INVENTORY_URL}{INVENTORY_MEDICAMENTS_PATH}/{id}
-Accept: application/json
+Modes de configuration
+- Local direct : INVENTORY_URL=http://localhost:8082, INVENTORY_DISCOVERY_ENABLED=false.
+- Distribue : INVENTORY_URL vide, INVENTORY_DISCOVERY_ENABLED=true, EUREKA_ENABLED=true.
+  INVENTORY_SERVICE_ID vaut par defaut pharmacy-inventory-service.
 
-Le préfixe proposé est /api/medicaments. Il est configurable. id est un UUID
-du référentiel Inventory, par exemple 22222222-2222-4222-8222-222222222222.
-INVENTORY_URL désigne l'URL de base du service, sans le préfixe de route.
-Exemple local à confirmer : http://localhost:8082.
-
-Réponse de présence proposée
-
-HTTP 200
-Content-Type: application/json
-{"id":"22222222-2222-4222-8222-222222222222"}
-
-L'id retourné doit être celui demandé. Des champs supplémentaires sont permis
-et seront ignorés par Supplier, qui n'en a pas besoin pour cette vérification.
-Une réponse 204, un id absent/différent ou un JSON invalide ne confirme pas
-l'existence et bloque la création côté Supplier.
-
-Réponse d'absence proposée
-
-HTTP 404
-Content-Type: application/json
-{"code":"MEDICAMENT_INTROUVABLE","id":"22222222-2222-4222-8222-222222222222"}
-
-Ce code et cet id permettent de distinguer l'absence métier d'un 404 de route.
-Un 404 HTML, générique ou portant un autre id est traité par Supplier comme
-un contrat non conforme (502), et non comme une preuve d'absence du médicament.
-
-Autres situations
-
-Inventory 400 : Supplier 502, contrat de requête rejeté.
-Inventory 401 : Supplier 502, authentification interservices refusée.
-Inventory 403 : Supplier 502, accès interservices refusé.
-Inventory 408 ou 504 : Supplier 503, délai dépassé.
-Inventory 429 : Supplier 503, saturation.
-Inventory 500, 502, 503 ou autre 5xx : Supplier 503, indisponibilité distante.
-Connexion impossible ou timeout réseau : Supplier 503.
-Réponse invalide ou autre statut non prévu : Supplier 502.
-
-Ces erreurs n'autorisent jamais une création d'offre. Les corps d'erreur
-distants ne sont pas recopiés tels quels dans l'API publique Supplier.
-
-Questions à valider avec le responsable Inventory
-
-1. inventory-service est-il le propriétaire final du référentiel médicament ?
-2. Quels sont la route, le préfixe, l'URL locale et le nom Eureka définitifs ?
-3. Les deux structures JSON proposées et le code d'absence sont-ils acceptés ?
-4. Un médicament inactif doit-il être considéré comme absent ou seulement
-   interdit à la publication ? Le contrat actuel ne vérifie que l'existence.
-5. Quelle authentification de service à service sera nécessaire ? Aucun
-   jeton ou relais JWT n'est inventé dans la phase 7.
-6. Quels délais et règles de limitation de débit sont convenus ?
-7. Quelle règle empêche la suppression d'un médicament juste après une
-   vérification réussie ? Il n'existe aucune transaction distribuée ni clé
-   étrangère entre les bases Supplier et Inventory.
-
-Aucun fichier Inventory n'a été modifié et aucun message externe n'a été envoyé.
+Points encore a valider avec le responsable Inventory
+1. Un medicament inactif/supprime logiquement doit-il repondre false ?
+2. Securite future d'Inventory : si un token devient obligatoire, activer
+   INVENTORY_OAUTH_ENABLED (Client Credentials deja implemente cote Supplier).
+3. Aucune regle n'empeche la suppression d'un medicament juste apres une
+   verification reussie (pas de transaction distribuee).

@@ -14,6 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.testconfig.IdsTest;
 import tn.pharmaflow.supplier_service.entity.ReservationOffre;
 import tn.pharmaflow.supplier_service.enums.StatutReservation;
 
@@ -40,7 +41,7 @@ class RepositoriesJpaTests {
 
     @Test
     void sauvegardeEtRetrouveUneOffreParIdentifiant() {
-        OffreProduit offre = enregistrerOffre(UUID.randomUUID(), UUID.randomUUID(), true);
+        OffreProduit offre = enregistrerOffre(UUID.randomUUID(), IdsTest.medicament(), true);
         UUID id = offre.getId();
         entityManager.clear();
 
@@ -55,9 +56,9 @@ class RepositoriesJpaTests {
     @Test
     void rechercheParFournisseurEtVerifieAppartenance() {
         UUID fournisseur = UUID.randomUUID();
-        OffreProduit active = enregistrerOffre(fournisseur, UUID.randomUUID(), true);
-        OffreProduit inactive = enregistrerOffre(fournisseur, UUID.randomUUID(), false);
-        OffreProduit autre = enregistrerOffre(UUID.randomUUID(), UUID.randomUUID(), true);
+        OffreProduit active = enregistrerOffre(fournisseur, IdsTest.medicament(), true);
+        OffreProduit inactive = enregistrerOffre(fournisseur, IdsTest.medicament(), false);
+        OffreProduit autre = enregistrerOffre(UUID.randomUUID(), IdsTest.medicament(), true);
 
         assertEquals(Set.of(active.getId(), inactive.getId()),
                 idsOffres(offreRepository.findByFournisseurUserId(fournisseur)));
@@ -71,8 +72,8 @@ class RepositoriesJpaTests {
 
     @Test
     void rechercheUniquementLesOffresActives() {
-        OffreProduit active = enregistrerOffre(UUID.randomUUID(), UUID.randomUUID(), true);
-        OffreProduit inactive = enregistrerOffre(UUID.randomUUID(), UUID.randomUUID(), false);
+        OffreProduit active = enregistrerOffre(UUID.randomUUID(), IdsTest.medicament(), true);
+        OffreProduit inactive = enregistrerOffre(UUID.randomUUID(), IdsTest.medicament(), false);
 
         List<OffreProduit> resultat = offreRepository.findByActiveTrue();
 
@@ -83,20 +84,20 @@ class RepositoriesJpaTests {
 
     @Test
     void rechercheParMedicamentIndependammentDeLActivite() {
-        UUID medicament = UUID.randomUUID();
+        Long medicament = IdsTest.medicament();
         OffreProduit active = enregistrerOffre(UUID.randomUUID(), medicament, true);
         OffreProduit inactive = enregistrerOffre(UUID.randomUUID(), medicament, false);
-        enregistrerOffre(UUID.randomUUID(), UUID.randomUUID(), true);
+        enregistrerOffre(UUID.randomUUID(), IdsTest.medicament(), true);
 
         assertEquals(Set.of(active.getId(), inactive.getId()),
                 idsOffres(offreRepository.findByMedicamentIdExterne(medicament)));
-        assertTrue(offreRepository.findByMedicamentIdExterne(UUID.randomUUID()).isEmpty());
+        assertTrue(offreRepository.findByMedicamentIdExterne(IdsTest.medicament()).isEmpty());
     }
 
     @Test
     void sauvegardeReservationEtRechercheParOffreEtCommande() {
-        OffreProduit premiereOffre = enregistrerOffre(UUID.randomUUID(), UUID.randomUUID(), true);
-        OffreProduit autreOffre = enregistrerOffre(UUID.randomUUID(), UUID.randomUUID(), true);
+        OffreProduit premiereOffre = enregistrerOffre(UUID.randomUUID(), IdsTest.medicament(), true);
+        OffreProduit autreOffre = enregistrerOffre(UUID.randomUUID(), IdsTest.medicament(), true);
         UUID commande = UUID.randomUUID();
         ReservationOffre premiere = enregistrerReservation(premiereOffre, commande,
                 DATE_REFERENCE, StatutReservation.ACTIVE);
@@ -119,7 +120,7 @@ class RepositoriesJpaTests {
 
     @Test
     void retrouveUneReservationParCleEtVerifieSonExistence() {
-        OffreProduit offre = enregistrerOffre(UUID.randomUUID(), UUID.randomUUID(), true);
+        OffreProduit offre = enregistrerOffre(UUID.randomUUID(), IdsTest.medicament(), true);
         ReservationOffre reservation = enregistrerReservation(offre, UUID.randomUUID(),
                 DATE_REFERENCE, StatutReservation.ACTIVE);
         String cle = reservation.getCleIdempotence();
@@ -135,7 +136,7 @@ class RepositoriesJpaTests {
 
     @Test
     void rechercheParStatut() {
-        OffreProduit offre = enregistrerOffre(UUID.randomUUID(), UUID.randomUUID(), true);
+        OffreProduit offre = enregistrerOffre(UUID.randomUUID(), IdsTest.medicament(), true);
         ReservationOffre active = enregistrerReservation(offre, UUID.randomUUID(),
                 DATE_REFERENCE, StatutReservation.ACTIVE);
         ReservationOffre confirmee = enregistrerReservation(offre, UUID.randomUUID(),
@@ -151,7 +152,7 @@ class RepositoriesJpaTests {
 
     @Test
     void rechercheLesReservationsActivesExpireesAvecBorneInclusive() {
-        OffreProduit offre = enregistrerOffre(UUID.randomUUID(), UUID.randomUUID(), true);
+        OffreProduit offre = enregistrerOffre(UUID.randomUUID(), IdsTest.medicament(), true);
         ReservationOffre avant = enregistrerReservation(offre, UUID.randomUUID(),
                 DATE_REFERENCE.minusSeconds(1), StatutReservation.ACTIVE);
         ReservationOffre exacte = enregistrerReservation(offre, UUID.randomUUID(),
@@ -181,7 +182,7 @@ class RepositoriesJpaTests {
         assertEquals(100, offre.getQuantiteDisponible());
     }
 
-    private OffreProduit enregistrerOffre(UUID fournisseur, UUID medicament, boolean active) {
+    private OffreProduit enregistrerOffre(UUID fournisseur, Long medicament, boolean active) {
         OffreProduit offre = new OffreProduit(medicament, fournisseur,
                 new BigDecimal("12.5000"), "EUR", 100);
         offre.setActive(active);

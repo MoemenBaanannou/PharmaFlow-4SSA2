@@ -40,9 +40,11 @@ public class OffreProduit {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
+    // Identifiant Long du referentiel Pharmacy Inventory (pas de cle etrangere entre bases).
     @NotNull
+    @Positive
     @Column(name = "medicament_id_externe", nullable = false)
-    private UUID medicamentIdExterne;
+    private Long medicamentIdExterne;
 
     @NotNull
     @Column(name = "fournisseur_user_id", nullable = false, updatable = false)
@@ -80,7 +82,7 @@ public class OffreProduit {
     @Getter(AccessLevel.NONE)
     private List<ReservationOffre> reservations = new ArrayList<>();
 
-    public OffreProduit(UUID medicamentIdExterne, UUID fournisseurUserId,
+    public OffreProduit(Long medicamentIdExterne, UUID fournisseurUserId,
             BigDecimal prixUnitaire, String devise, Integer quantiteDisponible) {
         this.medicamentIdExterne = medicamentIdExterne;
         this.fournisseurUserId = fournisseurUserId;

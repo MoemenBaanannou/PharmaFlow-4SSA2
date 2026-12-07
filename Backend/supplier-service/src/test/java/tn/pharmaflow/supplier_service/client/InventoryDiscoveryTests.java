@@ -3,7 +3,7 @@ package tn.pharmaflow.supplier_service.client;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.UUID;
+import tn.pharmaflow.supplier_service.testconfig.IdsTest;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import com.sun.net.httpserver.HttpServer;
@@ -61,9 +61,8 @@ class InventoryDiscoveryTests {
         HttpServer serveur = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         serveur.createContext("/", requete -> {
             compteur.incrementAndGet();
-            String chemin = requete.getRequestURI().getPath();
-            String id = chemin.substring(chemin.lastIndexOf('/') + 1);
-            byte[] json = ("{\"id\":\"" + id + "\"}").getBytes(StandardCharsets.UTF_8);
+            // Contrat /exists : le corps est un booleen JSON.
+            byte[] json = "true".getBytes(StandardCharsets.UTF_8);
             requete.getResponseHeaders().set("Content-Type", "application/json");
             requete.sendResponseHeaders(statut.get(), json.length);
             try (var flux = requete.getResponseBody()) { flux.write(json); }
@@ -91,22 +90,22 @@ class InventoryDiscoveryTests {
     }
 
     @Test void leVraiLoadBalancerDistribueLesAppelsSurDeuxInstancesHttpSimulees() {
-        verification.verifierMedicament(UUID.randomUUID());
-        verification.verifierMedicament(UUID.randomUUID());
+        verification.verifierMedicament(IdsTest.medicament());
+        verification.verifierMedicament(IdsTest.medicament());
         assertEquals(1, appelsPremier.get());
         assertEquals(1, appelsSecond.get());
     }
 
     @Test void aucuneInstanceNeProduitJamaisUnFauxSucces() {
         instances.set(List.of());
-        var erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(UUID.randomUUID()));
+        var erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(IdsTest.medicament()));
         assertEquals(503, erreur.getStatutHttp());
         assertEquals(0, appelsPremier.get() + appelsSecond.get());
     }
 
     @Test void uneErreurServeurDistantResteUn503SansRetrySupplementaire() {
         statut.set(503);
-        var erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(UUID.randomUUID()));
+        var erreur = assertThrows(InventoryException.class, () -> verification.verifierMedicament(IdsTest.medicament()));
         assertEquals(503, erreur.getStatutHttp());
         assertEquals(1, appelsPremier.get() + appelsSecond.get());
     }

@@ -42,7 +42,7 @@ public class OffreProduitApiService {
         return metier.listerOffresFournisseur(id).stream().map(mapper::versResponse).toList();
     }
 
-    public List<OffreProduitResponseDTO> parMedicament(UUID id) {
+    public List<OffreProduitResponseDTO> parMedicament(Long id) {
         return metier.rechercherParMedicament(id).stream().map(mapper::versResponse).toList();
     }
 

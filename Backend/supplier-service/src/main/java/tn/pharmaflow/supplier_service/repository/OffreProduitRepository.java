@@ -12,7 +12,7 @@ public interface OffreProduitRepository extends JpaRepository<OffreProduit, UUID
 
     List<OffreProduit> findByActiveTrue();
 
-    List<OffreProduit> findByMedicamentIdExterne(UUID medicamentIdExterne);
+    List<OffreProduit> findByMedicamentIdExterne(Long medicamentIdExterne);
 
     List<OffreProduit> findByFournisseurUserIdAndActiveTrue(UUID fournisseurUserId);
 

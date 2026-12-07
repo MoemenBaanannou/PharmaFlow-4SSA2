@@ -186,10 +186,12 @@ class RestControllersTests {
 
     @Test
     void valideLesDonneesDeCreation() throws Exception {
-        String invalide = json.writeValueAsString(Map.of("medicamentIdExterne", UUID.randomUUID(),
+        // Identifiant Inventory 0 : un id Long doit etre strictement positif.
+        String invalide = json.writeValueAsString(Map.of("medicamentIdExterne", 0,
                 "prixUnitaire", 0, "devise", "eur", "quantiteDisponible", -1));
         mvc.perform(post("/api/offres").with(fournisseur(fournisseur)).contentType(MediaType.APPLICATION_JSON).content(invalide))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("prixUnitaire")))
+                .andExpect(jsonPath("$.message", containsString("medicamentIdExterne")))
                 .andExpect(jsonPath("$.message", containsString("devise")))
                 .andExpect(jsonPath("$.message", containsString("quantiteDisponible")));
         mvc.perform(post("/api/offres").with(fournisseur(fournisseur)).contentType(MediaType.APPLICATION_JSON).content("{}"))
@@ -201,7 +203,7 @@ class RestControllersTests {
     void refuseIdVersionEtProprietaireDansLeJson() throws Exception {
         for (String champ : List.of("id", "version", "fournisseurUserId")) {
             var corps = new java.util.LinkedHashMap<String, Object>();
-            corps.put("medicamentIdExterne", UUID.randomUUID());
+            corps.put("medicamentIdExterne", tn.pharmaflow.supplier_service.testconfig.IdsTest.medicament());
             corps.put("prixUnitaire", 12);
             corps.put("devise", "EUR");
             corps.put("quantiteDisponible", 100);
@@ -217,9 +219,15 @@ class RestControllersTests {
         mvc.perform(post("/api/offres").with(fournisseur(fournisseur)).contentType(MediaType.APPLICATION_JSON).content("{"))
                 .andExpect(status().isBadRequest());
         mvc.perform(lecture("/api/offres/pas-un-uuid")).andExpect(status().isBadRequest());
+        mvc.perform(lecture("/api/offres/medicament/pas-un-nombre")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/offres").with(fournisseur(fournisseur)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"medicamentIdExterne\":" + tn.pharmaflow.supplier_service.testconfig.IdsTest.medicament()
+                        + ",\"prixUnitaire\":1,\"devise\":\"EUR\",\"quantiteDisponible\":2.5}"))
+                .andExpect(status().isBadRequest());
+        // Un ancien identifiant UUID n'est plus accepte : Inventory utilise des ids Long.
         mvc.perform(post("/api/offres").with(fournisseur(fournisseur)).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"medicamentIdExterne\":\"" + UUID.randomUUID()
-                        + "\",\"prixUnitaire\":1,\"devise\":\"EUR\",\"quantiteDisponible\":2.5}"))
+                        + "\",\"prixUnitaire\":1,\"devise\":\"EUR\",\"quantiteDisponible\":2}"))
                 .andExpect(status().isBadRequest());
     }
 
@@ -374,7 +382,7 @@ class RestControllersTests {
     }
 
     private OffreProduit nouvelleOffre(int stock) {
-        return offres.creerOffre(UUID.randomUUID(), fournisseur, new BigDecimal("12.5000"), "EUR", stock);
+        return offres.creerOffre(tn.pharmaflow.supplier_service.testconfig.IdsTest.medicament(), fournisseur, new BigDecimal("12.5000"), "EUR", stock);
     }
 
     private ReservationOffre reserver(OffreProduit offre, int quantite) {
@@ -393,7 +401,7 @@ class RestControllersTests {
     }
 
     private String corpsCreation(int stock) throws Exception {
-        return json.writeValueAsString(new OffreProduitRequestDTO(UUID.randomUUID(), new BigDecimal("12.5000"), "EUR", stock));
+        return json.writeValueAsString(new OffreProduitRequestDTO(tn.pharmaflow.supplier_service.testconfig.IdsTest.medicament(), new BigDecimal("12.5000"), "EUR", stock));
     }
 
     private String corpsModification(String prix, String devise, int stock) throws Exception {

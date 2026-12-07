@@ -2,7 +2,6 @@ package tn.pharmaflow.supplier_service.service;
 
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
-import java.util.UUID;
 
 import feign.FeignException;
 import feign.RetryableException;
@@ -25,8 +24,9 @@ public class InventoryVerificationService {
         this.proprietes = proprietes;
     }
 
+    // Appel HTTP hors transaction SQL : aucune connexion MySQL n'est tenue pendant l'attente reseau.
     @Transactional(propagation = Propagation.NEVER)
-    public void verifierMedicament(UUID id) {
+    public void verifierMedicament(Long id) {
         ValidationMetier.requis(id, "medicamentIdExterne");
         if (proprietes.url().isBlank() && !proprietes.discoveryEnabled()) {
             throw new InventoryException("INVENTORY_NON_CONFIGURE", 503, null, "L'URL Inventory n'est pas configuree.");
@@ -38,12 +38,9 @@ public class InventoryVerificationService {
             throw new InventoryException("INVENTORY_CONFIGURATION_INVALIDE", 503, null,
                     "Le client Inventory ne peut pas etre initialise.", exception);
         }
+        Boolean existe;
         try {
-            var medicament = client.consulterMedicament(id);
-            if (medicament == null || !id.equals(medicament.id())) {
-                throw new InventoryException("INVENTORY_REPONSE_INVALIDE", 502, null,
-                        "Inventory n'a pas retourne l'identifiant du medicament demande.");
-            }
+            existe = client.medicamentExiste(id);
         } catch (RetryableException exception) {
             boolean timeout = estTimeout(exception);
             throw new InventoryException(timeout ? "INVENTORY_TIMEOUT" : "INVENTORY_INJOIGNABLE", 503, null,
@@ -51,6 +48,15 @@ public class InventoryVerificationService {
         } catch (FeignException exception) {
             throw new InventoryException("INVENTORY_REPONSE_INVALIDE", 502, exception.status(),
                     "La reponse Inventory ne respecte pas le contrat attendu.", exception);
+        }
+        // Pas de succes fictif : seule une reponse explicite true autorise l'offre.
+        if (existe == null) {
+            throw new InventoryException("INVENTORY_REPONSE_INVALIDE", 502, 200,
+                    "Inventory n'a pas retourne de reponse booleenne exploitable.");
+        }
+        if (!existe) {
+            throw new InventoryException("MEDICAMENT_INTROUVABLE", 404, 200,
+                    "Le medicament demande est absent du referentiel Inventory.");
         }
     }
 

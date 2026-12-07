@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
@@ -18,7 +19,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import tn.pharmaflow.supplier_service.dto.inventory.InventoryMedicamentResponseDTO;
 import tn.pharmaflow.supplier_service.entity.OffreProduit;
 import tn.pharmaflow.supplier_service.exception.ConflitConcurrenceException;
 import tn.pharmaflow.supplier_service.exception.InventoryException;
@@ -42,15 +42,16 @@ class InventoryOffreIntegrationTests {
     @Autowired private MockMvc mvc;
 
     private final UUID fournisseur = UUID.randomUUID();
-    private final Set<UUID> medicaments = new HashSet<>();
+    private final Set<Long> medicaments = new HashSet<>();
 
-    private UUID medicament() {
-        UUID id = UUID.randomUUID();
+    // Identifiant Long positif, comme les ids du referentiel Pharmacy Inventory.
+    private Long medicament() {
+        Long id = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
         medicaments.add(id);
         return id;
     }
 
-    private OffreProduit creer(UUID medicament) {
+    private OffreProduit creer(Long medicament) {
         return offres.creerOffre(medicament, fournisseur, new BigDecimal("12.5000"), "EUR", 100);
     }
 
@@ -69,13 +70,13 @@ class InventoryOffreIntegrationTests {
 
     @Test
     void verifieAvantEnregistrementSansTransactionDistante() {
-        UUID id = medicament();
+        Long id = medicament();
         AtomicInteger appels = new AtomicInteger();
         inventory.definir(id, demande -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
             assertTrue(offreRepository.findByFournisseurUserId(fournisseur).isEmpty());
             appels.incrementAndGet();
-            return new InventoryMedicamentResponseDTO(demande);
+            return Boolean.TRUE;
         });
         OffreProduit offre = creer(id);
         assertEquals(1, appels.get());
@@ -85,15 +86,25 @@ class InventoryOffreIntegrationTests {
 
     @Test
     void refuseUnMedicamentAbsentSansCreerOffre() {
-        UUID id = medicament();
+        Long id = medicament();
         inventory.definir(id, demande -> { throw new InventoryException("MEDICAMENT_INTROUVABLE", 404, 404, "Medicament absent."); });
         assertEquals(404, assertThrows(InventoryException.class, () -> creer(id)).getStatutHttp());
         assertTrue(offreRepository.findByFournisseurUserId(fournisseur).isEmpty());
     }
 
     @Test
+    void refuseUnMedicamentSignaleInexistantParExists() {
+        Long id = medicament();
+        inventory.definir(id, demande -> Boolean.FALSE);
+        InventoryException erreur = assertThrows(InventoryException.class, () -> creer(id));
+        assertEquals(404, erreur.getStatutHttp());
+        assertEquals("MEDICAMENT_INTROUVABLE", erreur.getCode());
+        assertTrue(offreRepository.findByFournisseurUserId(fournisseur).isEmpty());
+    }
+
+    @Test
     void refuseUneIndisponibiliteSansCreerOffre() {
-        UUID id = medicament();
+        Long id = medicament();
         inventory.definir(id, demande -> { throw new InventoryException("INVENTORY_INDISPONIBLE", 503, 500, "Inventory indisponible."); });
         assertEquals(503, assertThrows(InventoryException.class, () -> creer(id)).getStatutHttp());
         assertTrue(offreRepository.findByFournisseurUserId(fournisseur).isEmpty());
@@ -101,15 +112,16 @@ class InventoryOffreIntegrationTests {
 
     @Test
     void refuseUneReponseIncorrecteSansCreerOffre() {
-        UUID id = medicament();
-        inventory.definir(id, demande -> new InventoryMedicamentResponseDTO(UUID.randomUUID()));
+        Long id = medicament();
+        // Reponse 200 sans booleen exploitable : jamais de succes fictif.
+        inventory.definir(id, demande -> null);
         assertEquals(502, assertThrows(InventoryException.class, () -> creer(id)).getStatutHttp());
         assertTrue(offreRepository.findByFournisseurUserId(fournisseur).isEmpty());
     }
 
     @Test
     void neContactePasInventoryPourDesDonneesLocalesInvalides() {
-        UUID id = medicament();
+        Long id = medicament();
         inventory.definir(id, demande -> { throw new AssertionError("Aucun appel distant attendu"); });
         assertThrows(tn.pharmaflow.supplier_service.exception.BusinessException.class, () ->
                 offres.creerOffre(id, fournisseur, BigDecimal.ZERO, "EUR", 100));
@@ -117,11 +129,11 @@ class InventoryOffreIntegrationTests {
 
     @Test
     void refuseUneTransactionAppelanteAvantLaVerification() {
-        UUID id = medicament();
+        Long id = medicament();
         AtomicInteger appels = new AtomicInteger();
         inventory.definir(id, demande -> {
             appels.incrementAndGet();
-            return new InventoryMedicamentResponseDTO(demande);
+            return Boolean.TRUE;
         });
         assertThrows(IllegalTransactionStateException.class, () ->
                 new TransactionTemplate(transactions).executeWithoutResult(statut -> creer(id)));
@@ -131,7 +143,7 @@ class InventoryOffreIntegrationTests {
 
     @Test
     void revalideLeMedicamentAvantReactivation() {
-        UUID id = medicament();
+        Long id = medicament();
         OffreProduit offre = creer(id);
         OffreProduit inactive = offres.desactiverOffre(offre.getId(), fournisseur, offre.getVersion());
         inventory.definir(id, demande -> { throw new InventoryException("MEDICAMENT_INTROUVABLE", 404, 404, "Medicament absent."); });
@@ -141,7 +153,7 @@ class InventoryOffreIntegrationTests {
 
     @Test
     void recontroleLaVersionApresLeTempsPasseChezInventory() {
-        UUID id = medicament();
+        Long id = medicament();
         OffreProduit offre = creer(id);
         OffreProduit inactive = offres.desactiverOffre(offre.getId(), fournisseur, offre.getVersion());
         inventory.definir(id, demande -> {
@@ -150,7 +162,7 @@ class InventoryOffreIntegrationTests {
                 concurrente.setQuantiteDisponible(70);
                 offreRepository.saveAndFlush(concurrente);
             });
-            return new InventoryMedicamentResponseDTO(demande);
+            return Boolean.TRUE;
         });
         assertThrows(ConflitConcurrenceException.class, () -> offres.activerOffre(offre.getId(), fournisseur, inactive.getVersion()));
         OffreProduit relue = offres.consulterOffre(offre.getId());
@@ -160,10 +172,10 @@ class InventoryOffreIntegrationTests {
 
     @Test
     void traduitDistinctement404502Et503DansApiRest() throws Exception {
-        UUID id = medicament();
+        Long id = medicament();
         for (int statut : new int[] {404, 502, 503}) {
             inventory.definir(id, demande -> { throw new InventoryException("TEST_INVENTORY", statut, statut, "Reponse Inventory simulee."); });
-            String corps = "{\"medicamentIdExterne\":\"" + id + "\",\"prixUnitaire\":12.5,\"devise\":\"EUR\",\"quantiteDisponible\":100}";
+            String corps = "{\"medicamentIdExterne\":" + id + ",\"prixUnitaire\":12.5,\"devise\":\"EUR\",\"quantiteDisponible\":100}";
             mvc.perform(post("/api/offres").with(tn.pharmaflow.supplier_service.security.IdentitesTest.fournisseur(fournisseur))
                     .contentType(MediaType.APPLICATION_JSON).content(corps))
                     .andExpect(status().is(statut)).andExpect(jsonPath("$.status").value(statut))

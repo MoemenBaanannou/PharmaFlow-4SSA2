@@ -82,7 +82,7 @@ class EntitesJpaTests {
 
     @Test
     void refusePrixNulEtStockNegatif() {
-        OffreProduit offre = new OffreProduit(UUID.randomUUID(), UUID.randomUUID(),
+        OffreProduit offre = new OffreProduit(tn.pharmaflow.supplier_service.testconfig.IdsTest.medicament(), UUID.randomUUID(),
                 BigDecimal.ZERO, "EUR", -1);
 
         Set<String> champsInvalides = validator.validate(offre).stream()
@@ -115,7 +115,7 @@ class EntitesJpaTests {
     }
 
     private OffreProduit nouvelleOffre(int quantite) {
-        return new OffreProduit(UUID.randomUUID(), UUID.randomUUID(),
+        return new OffreProduit(tn.pharmaflow.supplier_service.testconfig.IdsTest.medicament(), UUID.randomUUID(),
                 new BigDecimal("12.5000"), "EUR", quantite);
     }
 
