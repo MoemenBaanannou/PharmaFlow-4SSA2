@@ -22,6 +22,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tn.pharmaflow.supplier_service.entity.OffreProduit;
 import tn.pharmaflow.supplier_service.exception.ConflitConcurrenceException;
 import tn.pharmaflow.supplier_service.exception.InventoryException;
+import tn.pharmaflow.supplier_service.messaging.outbox.OutboxRepository;
 import tn.pharmaflow.supplier_service.repository.OffreProduitRepository;
 import tn.pharmaflow.supplier_service.repository.ReservationOffreRepository;
 import tn.pharmaflow.supplier_service.testconfig.InventoryTestConfig;
@@ -37,6 +38,7 @@ class InventoryOffreIntegrationTests {
     @Autowired private OffreProduitService offres;
     @Autowired private OffreProduitRepository offreRepository;
     @Autowired private ReservationOffreRepository reservationRepository;
+    @Autowired private OutboxRepository outboxRepository;
     @Autowired private InventoryTestConfig.ClientSimule inventory;
     @Autowired private PlatformTransactionManager transactions;
     @Autowired private MockMvc mvc;
@@ -60,6 +62,7 @@ class InventoryOffreIntegrationTests {
         new TransactionTemplate(transactions).executeWithoutResult(statut -> {
             for (OffreProduit offre : offreRepository.findByFournisseurUserId(fournisseur)) {
                 reservationRepository.deleteAll(reservationRepository.findByOffre_Id(offre.getId()));
+                outboxRepository.deleteAll(outboxRepository.findByOffreId(offre.getId()));
                 reservationRepository.flush();
                 offreRepository.delete(offre);
                 offreRepository.flush();

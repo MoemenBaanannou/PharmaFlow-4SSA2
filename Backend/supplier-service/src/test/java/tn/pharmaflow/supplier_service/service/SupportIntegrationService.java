@@ -12,6 +12,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.messaging.outbox.OutboxRepository;
 import tn.pharmaflow.supplier_service.repository.OffreProduitRepository;
 import tn.pharmaflow.supplier_service.repository.ReservationOffreRepository;
 
@@ -24,6 +25,8 @@ abstract class SupportIntegrationService {
     protected OffreProduitRepository offreRepository;
     @Autowired
     protected ReservationOffreRepository reservationRepository;
+    @Autowired
+    protected OutboxRepository outboxRepository;
     @Autowired
     protected PlatformTransactionManager transactionManager;
 
@@ -42,6 +45,7 @@ abstract class SupportIntegrationService {
         new TransactionTemplate(transactionManager).executeWithoutResult(statut -> {
             for (UUID id : offresCreees) {
                 reservationRepository.deleteAll(reservationRepository.findByOffre_Id(id));
+                outboxRepository.deleteAll(outboxRepository.findByOffreId(id));
                 reservationRepository.flush();
                 offreRepository.findById(id).ifPresent(offreRepository::delete);
                 offreRepository.flush();

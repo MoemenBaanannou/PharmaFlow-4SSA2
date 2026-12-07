@@ -39,6 +39,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tn.pharmaflow.supplier_service.dto.offre.OffreProduitRequestDTO;
 import tn.pharmaflow.supplier_service.dto.reservation.ReservationOffreRequestDTO;
 import tn.pharmaflow.supplier_service.entity.OffreProduit;
+import tn.pharmaflow.supplier_service.messaging.outbox.OutboxRepository;
 import tn.pharmaflow.supplier_service.repository.OffreProduitRepository;
 import tn.pharmaflow.supplier_service.repository.ReservationOffreRepository;
 import tn.pharmaflow.supplier_service.service.OffreProduitService;
@@ -80,6 +81,7 @@ class JwtSecurityIntegrationTests {
     @Autowired OffreProduitService offres;
     @Autowired OffreProduitRepository offreRepository;
     @Autowired ReservationOffreRepository reservationRepository;
+    @Autowired private OutboxRepository outboxRepository;
     @Autowired PlatformTransactionManager transactions;
     @Autowired Clock horloge;
     private final UUID fournisseur = UUID.randomUUID();
@@ -91,6 +93,7 @@ class JwtSecurityIntegrationTests {
             for (UUID proprietaire : proprietaires) {
                 for (var offre : offreRepository.findByFournisseurUserId(proprietaire)) {
                     reservationRepository.deleteAll(reservationRepository.findByOffre_Id(offre.getId()));
+                    outboxRepository.deleteAll(outboxRepository.findByOffreId(offre.getId()));
                     reservationRepository.flush(); offreRepository.delete(offre); offreRepository.flush();
                 }
             }

@@ -19,6 +19,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tn.pharmaflow.supplier_service.dto.reservation.ReservationOffreCreationDTO;
 import tn.pharmaflow.supplier_service.entity.OffreProduit;
 import tn.pharmaflow.supplier_service.entity.ReservationOffre;
+import tn.pharmaflow.supplier_service.messaging.outbox.OutboxRepository;
 import tn.pharmaflow.supplier_service.repository.OffreProduitRepository;
 import tn.pharmaflow.supplier_service.repository.ReservationOffreRepository;
 import tn.pharmaflow.supplier_service.service.OffreProduitService;
@@ -40,6 +41,7 @@ class ReservationCrudRestTests {
     @Autowired private ReservationOffreService reservations;
     @Autowired private OffreProduitRepository offreRepository;
     @Autowired private ReservationOffreRepository reservationRepository;
+    @Autowired private OutboxRepository outboxRepository;
     @Autowired private PlatformTransactionManager transactions;
     private final UUID fournisseur = UUID.randomUUID();
 
@@ -49,6 +51,7 @@ class ReservationCrudRestTests {
         new TransactionTemplate(transactions).executeWithoutResult(statut -> {
             for (var offre : offreRepository.findByFournisseurUserId(fournisseur)) {
                 reservationRepository.deleteAll(reservationRepository.findByOffre_Id(offre.getId()));
+                outboxRepository.deleteAll(outboxRepository.findByOffreId(offre.getId()));
                 reservationRepository.flush();
                 offreRepository.delete(offre);
                 offreRepository.flush();

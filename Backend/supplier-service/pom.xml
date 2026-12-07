@@ -142,6 +142,10 @@
 						<!-- Test scheduling separately, without background jobs racing the fixtures. -->
 						<supplier.reservations.expiration.enabled>false</supplier.reservations.expiration.enabled>
 						<supplier.messaging.enabled>false</supplier.messaging.enabled>
+						<!-- A local .env that enables Eureka/discovery/RabbitMQ for real runs must not leak into tests. -->
+						<EUREKA_ENABLED>false</EUREKA_ENABLED>
+						<INVENTORY_DISCOVERY_ENABLED>false</INVENTORY_DISCOVERY_ENABLED>
+						<SUPPLIER_MESSAGING_ENABLED>false</SUPPLIER_MESSAGING_ENABLED>
 					</systemPropertyVariables>
 				</configuration>
 			</plugin>

@@ -28,6 +28,7 @@ import tn.pharmaflow.supplier_service.dto.offre.OffreProduitUpdateDTO;
 import tn.pharmaflow.supplier_service.dto.reservation.ReservationOffreRequestDTO;
 import tn.pharmaflow.supplier_service.entity.OffreProduit;
 import tn.pharmaflow.supplier_service.entity.ReservationOffre;
+import tn.pharmaflow.supplier_service.messaging.outbox.OutboxRepository;
 import tn.pharmaflow.supplier_service.repository.OffreProduitRepository;
 import tn.pharmaflow.supplier_service.repository.ReservationOffreRepository;
 import tn.pharmaflow.supplier_service.service.OffreProduitService;
@@ -49,6 +50,7 @@ class RestControllersTests {
     @Autowired private ReservationOffreService reservations;
     @Autowired private OffreProduitRepository offreRepository;
     @Autowired private ReservationOffreRepository reservationRepository;
+    @Autowired private OutboxRepository outboxRepository;
     @Autowired private PlatformTransactionManager transactions;
     @Autowired private Clock horloge;
 
@@ -62,6 +64,7 @@ class RestControllersTests {
             for (UUID proprietaire : fournisseursCrees) {
                 for (OffreProduit offre : offreRepository.findByFournisseurUserId(proprietaire)) {
                     reservationRepository.deleteAll(reservationRepository.findByOffre_Id(offre.getId()));
+                    outboxRepository.deleteAll(outboxRepository.findByOffreId(offre.getId()));
                     reservationRepository.flush();
                     offreRepository.delete(offre);
                     offreRepository.flush();
