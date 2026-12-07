@@ -1,0 +1,29 @@
+# Shared Keycloak for every PharmaFlow service (local development).
+#   docker compose up -d        (from Backend/keycloak)
+# Admin console: http://localhost:8180  (bootstrap admin, see README)
+# Issuer for the services: http://localhost:8180/realms/pharmaflow
+#
+# The realm is imported from ./realm on the first start only. After changing
+# pharmaflow-realm.json, reset it with:  docker compose down -v && docker compose up -d
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    container_name: pharmaflow-keycloak
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # Tokens always carry this issuer, even when a container calls Keycloak as http://keycloak:8080.
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "8180:8080"
+    volumes:
+      # Mount the volume on data/ (owned by the keycloak user in the image), not on a new sub-folder,
+      # otherwise Docker creates that folder as root and Keycloak cannot write its database.
+      - keycloak-data:/opt/keycloak/data
+      - ./realm:/opt/keycloak/data/import:ro
+
+volumes:
+  keycloak-data:

@@ -1,0 +1,321 @@
+{
+  "realm": "pharmaflow",
+  "displayName": "PharmaFlow",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 1800,
+  "ssoSessionIdleTimeout": 3600,
+  "roles": {
+    "realm": [
+      {
+        "name": "PHARMACIEN",
+        "description": "Pharmacist: stock, orders, receptions, urgent needs, claims"
+      },
+      {
+        "name": "FOURNISSEUR",
+        "description": "Supplier: offers, answers to urgent needs, orders and claims of its own company"
+      },
+      {
+        "name": "LIVREUR",
+        "description": "Driver / logistics manager: deliveries, returns, incidents"
+      },
+      {
+        "name": "ADMIN",
+        "description": "Administrator: rights, supervision, claim arbitration"
+      },
+      {
+        "name": "ORGANISATEUR",
+        "description": "Organizer of awareness campaigns and events"
+      },
+      {
+        "name": "PARTICIPANT",
+        "description": "Participant in awareness events"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "pharmaflow-frontend",
+      "name": "PharmaFlow Angular",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:4200/*"
+      ],
+      "webOrigins": [
+        "http://localhost:4200"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:4200/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "pharmacie_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "pharmacie_id",
+            "claim.name": "pharmacie_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "multivalued": "false",
+            "aggregate.attrs": "false"
+          }
+        },
+        {
+          "name": "fournisseur_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "fournisseur_id",
+            "claim.name": "fournisseur_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "multivalued": "false",
+            "aggregate.attrs": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "pharmaflow-dev",
+      "name": "PharmaFlow dev tools (password grant, local only)",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "pharmacie_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "pharmacie_id",
+            "claim.name": "pharmacie_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "multivalued": "false",
+            "aggregate.attrs": "false"
+          }
+        },
+        {
+          "name": "fournisseur_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "fournisseur_id",
+            "claim.name": "fournisseur_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "multivalued": "false",
+            "aggregate.attrs": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "eeeeeeee-0000-0000-0000-000000000001",
+      "username": "pharmacien1",
+      "enabled": true,
+      "email": "pharmacien1@pharmaflow.test",
+      "emailVerified": true,
+      "firstName": "Amira",
+      "lastName": "Pharmacie1",
+      "attributes": {
+        "pharmacie_id": [
+          "aaaaaaaa-0000-0000-0000-000000000001"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "pharmaflow",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "PHARMACIEN"
+      ],
+      "requiredActions": []
+    },
+    {
+      "id": "eeeeeeee-0000-0000-0000-000000000002",
+      "username": "pharmacien2",
+      "enabled": true,
+      "email": "pharmacien2@pharmaflow.test",
+      "emailVerified": true,
+      "firstName": "Karim",
+      "lastName": "Pharmacie2",
+      "attributes": {
+        "pharmacie_id": [
+          "aaaaaaaa-0000-0000-0000-000000000002"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "pharmaflow",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "PHARMACIEN"
+      ],
+      "requiredActions": []
+    },
+    {
+      "id": "eeeeeeee-0000-0000-0000-000000000003",
+      "username": "fournisseur1",
+      "enabled": true,
+      "email": "fournisseur1@pharmaflow.test",
+      "emailVerified": true,
+      "firstName": "Sami",
+      "lastName": "Fournisseur1",
+      "attributes": {
+        "fournisseur_id": [
+          "bbbbbbbb-0000-0000-0000-000000000001"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "pharmaflow",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "FOURNISSEUR"
+      ],
+      "requiredActions": []
+    },
+    {
+      "id": "eeeeeeee-0000-0000-0000-000000000004",
+      "username": "livreur1",
+      "enabled": true,
+      "email": "livreur1@pharmaflow.test",
+      "emailVerified": true,
+      "firstName": "Hedi",
+      "lastName": "Livreur",
+      "attributes": {},
+      "credentials": [
+        {
+          "type": "password",
+          "value": "pharmaflow",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "LIVREUR"
+      ],
+      "requiredActions": []
+    },
+    {
+      "id": "eeeeeeee-0000-0000-0000-000000000005",
+      "username": "admin1",
+      "enabled": true,
+      "email": "admin1@pharmaflow.test",
+      "emailVerified": true,
+      "firstName": "Leila",
+      "lastName": "Admin",
+      "attributes": {},
+      "credentials": [
+        {
+          "type": "password",
+          "value": "pharmaflow",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "ADMIN"
+      ],
+      "requiredActions": []
+    },
+    {
+      "id": "eeeeeeee-0000-0000-0000-000000000006",
+      "username": "organisateur1",
+      "enabled": true,
+      "email": "organisateur1@pharmaflow.test",
+      "emailVerified": true,
+      "firstName": "Nour",
+      "lastName": "Organisateur",
+      "attributes": {},
+      "credentials": [
+        {
+          "type": "password",
+          "value": "pharmaflow",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "ORGANISATEUR"
+      ],
+      "requiredActions": []
+    },
+    {
+      "id": "eeeeeeee-0000-0000-0000-000000000007",
+      "username": "participant1",
+      "enabled": true,
+      "email": "participant1@pharmaflow.test",
+      "emailVerified": true,
+      "firstName": "Yosra",
+      "lastName": "Participant",
+      "attributes": {},
+      "credentials": [
+        {
+          "type": "password",
+          "value": "pharmaflow",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "PARTICIPANT"
+      ],
+      "requiredActions": []
+    }
+  ],
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "subComponents": {},
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"multivalued\":false,\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}}},{\"name\":\"email\",\"displayName\":\"${email}\",\"multivalued\":false,\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"required\":{\"roles\":[\"user\"]},\"validations\":{\"email\":{},\"length\":{\"max\":255}}},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"multivalued\":false,\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"required\":{\"roles\":[\"user\"]},\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}}},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"multivalued\":false,\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"required\":{\"roles\":[\"user\"]},\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}}},{\"name\":\"pharmacie_id\",\"displayName\":\"Pharmacie (UUID)\",\"multivalued\":false,\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"validations\":{\"pattern\":{\"pattern\":\"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$\",\"error-message\":\"Must be a UUID\"}},\"group\":\"pharmaflow\"},{\"name\":\"fournisseur_id\",\"displayName\":\"Fournisseur (UUID)\",\"multivalued\":false,\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"validations\":{\"pattern\":{\"pattern\":\"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$\",\"error-message\":\"Must be a UUID\"}},\"group\":\"pharmaflow\"}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"},{\"name\":\"pharmaflow\",\"displayHeader\":\"PharmaFlow\",\"displayDescription\":\"Organisation the user acts for\"}]}"
+          ]
+        }
+      }
+    ]
+  }
+}

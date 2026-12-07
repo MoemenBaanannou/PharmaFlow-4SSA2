@@ -1,0 +1,35 @@
+### Get tokens from the local PharmaFlow Keycloak (IntelliJ HTTP client).
+### Each request stores its access token in a global variable, used by the requests below
+### and by any other .http file of the project (Authorization: Bearer {{token_pharmacien}}).
+
+@keycloak = http://localhost:8180
+@realm = pharmaflow
+@password = pharmaflow
+
+### Pharmacist of pharmacy aaaaaaaa-...-0001
+POST {{keycloak}}/realms/{{realm}}/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=pharmaflow-dev&username=pharmacien1&password={{password}}
+
+> {% client.global.set("token_pharmacien", response.body.access_token); %}
+
+### Supplier bbbbbbbb-...-0001
+POST {{keycloak}}/realms/{{realm}}/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=pharmaflow-dev&username=fournisseur1&password={{password}}
+
+> {% client.global.set("token_fournisseur", response.body.access_token); %}
+
+### Admin
+POST {{keycloak}}/realms/{{realm}}/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=pharmaflow-dev&username=admin1&password={{password}}
+
+> {% client.global.set("token_admin", response.body.access_token); %}
+
+### Example: call a service with the token (claims-returns-service, security enabled)
+GET http://localhost:8087/api/claims
+Authorization: Bearer {{token_pharmacien}}
