@@ -1,6 +1,8 @@
 ﻿RABBITMQ COTE SUPPLIER â€” PHASE 10 â€” GUIDE D'EXPLOITATION
 
 ETAT REEL
+MISE A JOUR PHASE 13 : valide sur un vrai RabbitMQ 4.4.1 local (confirms, DLQ,
+Inbox, panne/reprise). Voir PHASE13_RAPPORT.txt. Le texte ci-dessous date de la phase 10.
 Spring AMQP 4.1.2 est ajoute via spring-boot-starter-amqp gere par Boot 4.1.2.
 RabbitMQ/Erlang/Docker n'ont pas ete trouves sur ce poste; aucun broker installe.
 Producer/listener/Outbox/Inbox sont implementes; les ACK positifs, routage et DLQ

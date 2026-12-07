@@ -1,0 +1,85 @@
+PHASE 13 - INTEGRATION REELLE LOCALE DE SUPPLIER (7 decembre 2026)
+
+But : faire tourner Supplier avec de VRAIS composants (Keycloak, Eureka,
+Pharmacy Inventory, RabbitMQ) sur un poste de developpement, et separer
+clairement ce qui a ete observe de ce qui reste simule ou a decider.
+
+1. COMPOSANTS UTILISES (tous lies a 127.0.0.1, aucun secret dans le depot)
+- MySQL 8.4.13 (service Windows MySQL84, port 3307) : supplier_db.
+- Keycloak 26.8.2 (conteneur, port 8180), realm "pharmaflow" PROVISOIRE cree
+  par script local. Ce n'est pas le contrat d'equipe : voir INTEGRATION_KEYCLOAK.txt.
+- eureka-server du depot PharmaFlow-infrastructure (port 8761), non modifie.
+- Pharmacy-Inventory-Service (commit deb56ac), non modifie, lance avec des
+  variables d'environnement : PostgreSQL 17.7 en conteneur (port 5433) et
+  EUREKA_CLIENT_ENABLED=true.
+- RabbitMQ 4.4.1-management (conteneur, ports 5672/15672). Compte applicatif
+  "supplier-service" sans tag admin, droits limites a ^supplier\. sur le vhost /.
+
+2. CONFIGURATION SUPPLIER (cles du .env prive, valeurs non reproduites ici)
+KEYCLOAK_ISSUER_URI, KEYCLOAK_JWK_SET_URI, SUPPLIER_JWT_AUDIENCE,
+SUPPLIER_ID_CLAIM, SUPPLIER_ROLE_ADMINISTRATEUR, ORDER_OAUTH_CLIENT_IDS,
+EUREKA_ENABLED=true, EUREKA_SERVER_URL, INVENTORY_DISCOVERY_ENABLED=true,
+SUPPLIER_MESSAGING_ENABLED=true, RABBITMQ_HOST/PORT/VHOST/USERNAME/PASSWORD.
+Les tests Maven forcent Eureka, la decouverte et RabbitMQ a false (pom.xml) :
+un .env local d'integration ne change pas leurs resultats.
+
+3. RESULTATS OBSERVES
+Securite (vrais tokens Keycloak) : sans token 401 ; mauvaise audience 401 ;
+signature alteree 401 ; token expire 401 ; pharmacien en ecriture 403 ;
+fournisseur 201 ; client Order (client_credentials) 200 sur /api/reservations ;
+/actuator/info 403 pharmacien et 200 admin.
+Eureka : SUPPLIER-SERVICE et PHARMACY-INVENTORY-SERVICE sont UP (Dashboard et
+/eureka/apps).
+Supplier -> Inventory par Eureka (lb://pharmacy-inventory-service) :
+medicament reel -> offre 201 ; medicament inexistant -> 404 MEDICAMENT_INTROUVABLE.
+Le premier appel juste apres le demarrage a une fois repondu 503 (delai) ;
+les appels suivants etaient corrects. Rien n'est cree en cas d'echec.
+OffreModifiee : Outbox -> RabbitMQ avec publisher confirms, etat PUBLIE apres
+1 tentative, message persistant, messageId = eventId, routing offre.modifiee.v1.
+CommandeAnnulee : une reservation ACTIVE (7) passe LIBEREE, le stock revient
+de 93 a 100. Inbox : le meme message rejoue ne produit aucun second effet.
+Message invalide (schemaVersion 99) : rejete vers la DLQ.
+Panne du broker de 56 s : le CRUD repond 200, l'evenement reste EN_ATTENTE,
+puis il est PUBLIE automatiquement 65 s apres le debut de la panne.
+
+4. CORRECTIF ISSU DES ESSAIS
+Avant : 5 tentatives toutes les 2 s. Un arret reel du broker d'environ 20 s
+suffisait a passer un evenement en BLOQUE (reprise manuelle obligatoire).
+Maintenant : backoff exponentiel plafonne (OUTBOX_RETRY_MS=2000,
+OUTBOX_RETRY_MAX_MS=300000) et OUTBOX_MAX_ATTEMPTS=10, soit environ 13 min 30 de
+panne toleree. BLOQUE reste l'etat final, sans perte du message.
+La reprise manuelle documentee dans RABBITMQ_SUPPLIER.txt a ete executee sur
+un vrai evenement BLOQUE : il a ensuite ete publie.
+
+5. CE QUI RESTE SIMULE OU NON VALIDE
+- Les messages CommandeAnnulee de l'essai ont ete publies par un script de test
+  via l'API de management (app_id TEST-LOCAL). Ils ne viennent PAS d'Order.
+- Aucun service reel ne consomme OffreModifiee. Une file d'observation de test
+  (test.observateur.offres) a ete liee a l'exchange pour l'essai. Sans file liee,
+  la publication est retournee (mandatory) et l'evenement finit BLOQUE.
+- Le realm Keycloak et les clients (pharmaflow-test-cli, order-service-test)
+  sont provisoires.
+
+6. INCOMPATIBILITES AVEC LE CODE DES AUTRES SERVICES (non modifie)
+- Order (main) appelle POST /api/offres/{offreId Long}/reserver?quantite=...
+  Supplier expose POST /api/offres/{offreId UUID}/reservations avec un corps JSON
+  (commandeIdExterne, quantite, cleIdempotence, expireLe) et un token Order.
+  Il faut decider ensemble du contrat (types d'identifiants, route, idempotence).
+- Order ne publie pas CommandeAnnulee ; son exchange s'appelle pharmaflow.exchange.
+  Emergency utilise pharmflow.events. Il faut s'accorder sur les noms d'exchange
+  et les routing keys (voir CONTRATS_INTERSERVICES.txt).
+- Gateway (main) : le port 8080 est deja pris par un listener Oracle sur ce poste.
+  La route /api/suppliers/** ne correspond pas aux chemins /api/offres et
+  /api/reservations, et il n'y a ni reecriture ni CORS pour le frontend.
+
+7. LANCEMENT LOCAL (ordre)
+MySQL84 -> Keycloak -> eureka-server -> PostgreSQL + Inventory -> RabbitMQ ->
+Supplier : .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"
+Les scripts d'aide (demarrage, secrets, essais) sont gardes HORS du depot, dans
+les dossiers locaux _keycloak-local et _integration a cote du clone.
+
+8. COMMITS DE LA PHASE
+0fb259e medicamentIdExterne Long + contrat Inventory reel (/exists)
+89bb2f5 tests isoles du .env local + nettoyage Outbox des tests
+cd9af0f backoff exponentiel plafonne de l'Outbox
+Push : impossible depuis ce poste (pas d'identifiants GitHub). Les commits sont locaux.
