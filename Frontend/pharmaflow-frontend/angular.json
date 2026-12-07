@@ -59,7 +59,8 @@
               "buildTarget": "pharmaflow-frontend:build:production"
             },
             "development": {
-              "buildTarget": "pharmaflow-frontend:build:development"
+              "buildTarget": "pharmaflow-frontend:build:development",
+              "proxyConfig": "proxy.conf.json"
             }
           },
           "defaultConfiguration": "development"

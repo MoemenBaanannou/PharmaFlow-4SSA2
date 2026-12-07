@@ -1,0 +1,70 @@
+<div class="barre">
+  <h1>Catalogue des offres fournisseurs</h1>
+</div>
+
+@if (!auth.estFournisseur()) {
+  <div class="message info">
+    <strong>Pour commander, passez par le module Commandes (Order Service).</strong>
+    Cet ecran sert a consulter les offres et leur disponibilite. La reservation du stock est faite par Order Service
+    lors de la commande, jamais directement depuis le navigateur.
+  </div>
+}
+
+<form class="carte actions" style="margin-bottom: 1rem" (ngSubmit)="charger()">
+  <label style="flex-direction: row; align-items: center">
+    <input type="checkbox" name="actives" [(ngModel)]="activesSeulement" /> Offres actives seulement
+  </label>
+  <label style="flex-direction: row; align-items: center; gap: 0.5rem">
+    Medicament (id)
+    <input type="text" inputmode="numeric" name="medicament" [(ngModel)]="medicament" placeholder="tous" style="width: 7rem" />
+  </label>
+  <button type="submit" [disabled]="chargement()">Rechercher</button>
+</form>
+
+<app-supplier-erreur [erreur]="erreur()" (recharger)="charger()" />
+
+@if (chargement()) {
+  <p class="chargement">Chargement des offres...</p>
+} @else if (offres().length === 0 && !erreur()) {
+  <p class="carte vide">Aucune offre ne correspond a ces criteres.</p>
+} @else if (offres().length > 0) {
+  <table>
+    <thead>
+      <tr>
+        <th>Medicament (id Inventory)</th>
+        <th>Fournisseur</th>
+        <th class="nombre">Prix unitaire</th>
+        <th class="nombre">Stock</th>
+        <th>Etat</th>
+        <th>Disponibilite</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (offre of offres(); track offre.id) {
+        <tr>
+          <td data-titre="Medicament">n° {{ offre.medicamentIdExterne }}</td>
+          <td data-titre="Fournisseur">
+            <span class="code">{{ offre.fournisseurUserId }}</span>
+            @if (estAMoi(offre)) {
+              <br /><a [routerLink]="['../offres', offre.id, 'modifier']">Mon offre : modifier</a>
+            }
+          </td>
+          <td data-titre="Prix" class="nombre">{{ offre.prixUnitaire | number: '1.2-4' }} {{ offre.devise }}</td>
+          <td data-titre="Stock" class="nombre">{{ offre.quantiteDisponible }}</td>
+          <td data-titre="Etat">
+            <span class="pastille" [class.active]="offre.active" [class.inactive]="!offre.active">{{ offre.active ? 'Active' : 'Inactive' }}</span>
+          </td>
+          <td data-titre="Disponibilite">
+            <div class="actions">
+              <input #qte type="number" min="1" value="1" style="width: 5rem" aria-label="Quantite souhaitee" />
+              <button type="button" class="secondaire" [disabled]="enCours() === offre.id" (click)="verifier(offre, qte.value)">Verifier</button>
+            </div>
+            @if (disponibilites()[offre.id]; as d) {
+              <span class="aide">{{ d.disponible ? 'Disponible' : 'Non disponible' }} pour {{ d.quantiteDemandee }}</span>
+            }
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+}

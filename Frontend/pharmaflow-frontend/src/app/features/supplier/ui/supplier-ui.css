@@ -1,0 +1,75 @@
+/* Styles partages des ecrans Supplier (portes par chaque composant, sans style global). */
+:host {
+  --pf-primaire: #0f6b5c;
+  --pf-primaire-fonce: #0a4f44;
+  --pf-texte: #1d2a28;
+  --pf-gris: #5d6b69;
+  --pf-bord: #d8e1df;
+  --pf-fond: #f5f8f7;
+  --pf-danger: #b42318;
+  --pf-alerte: #9a6700;
+  --pf-succes: #1a7f37;
+  display: block;
+  color: var(--pf-texte);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+h1, h2 { margin: 0 0 0.75rem; line-height: 1.2; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.15rem; }
+p { margin: 0 0 0.75rem; }
+
+.barre { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+
+button, .bouton {
+  font: inherit; cursor: pointer; border-radius: 6px; padding: 0.45rem 0.85rem;
+  border: 1px solid var(--pf-primaire); background: var(--pf-primaire); color: #fff; text-decoration: none;
+  display: inline-flex; align-items: center; gap: 0.35rem;
+}
+button:hover:not(:disabled), .bouton:hover { background: var(--pf-primaire-fonce); }
+button.secondaire, .bouton.secondaire { background: #fff; color: var(--pf-primaire); }
+button.secondaire:hover:not(:disabled), .bouton.secondaire:hover { background: var(--pf-fond); }
+button.danger { background: #fff; color: var(--pf-danger); border-color: var(--pf-danger); }
+button.danger:hover:not(:disabled) { background: #fdecea; }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.carte { background: #fff; border: 1px solid var(--pf-bord); border-radius: 10px; padding: 1rem; }
+
+.message { border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 1rem; border: 1px solid; }
+.message strong { display: block; margin-bottom: 0.2rem; }
+.message.erreur { background: #fdecea; border-color: #f4b9b2; color: #7a1a12; }
+.message.info { background: #eef6ff; border-color: #b6d4f5; color: #123d6b; }
+.message.succes { background: #e9f7ee; border-color: #a9dbb8; color: #13502a; }
+.message.alerte { background: #fff6e0; border-color: #f0d28a; color: #6b4a00; }
+
+.chargement, .vide { color: var(--pf-gris); padding: 1.5rem 0; text-align: center; }
+
+table { width: 100%; border-collapse: collapse; background: #fff; }
+th, td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid var(--pf-bord); vertical-align: middle; }
+th { font-size: 0.85rem; color: var(--pf-gris); font-weight: 600; }
+td.nombre, th.nombre { text-align: right; font-variant-numeric: tabular-nums; }
+.code { font-family: ui-monospace, Consolas, monospace; font-size: 0.85rem; color: var(--pf-gris); }
+
+.pastille { display: inline-block; padding: 0.1rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+.pastille.active { background: #e9f7ee; color: var(--pf-succes); }
+.pastille.inactive { background: #eef0f0; color: var(--pf-gris); }
+
+form .champs { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+label { display: flex; flex-direction: column; gap: 0.3rem; font-weight: 600; font-size: 0.9rem; }
+input, select {
+  font: inherit; font-weight: 400; padding: 0.45rem 0.6rem; border: 1px solid var(--pf-bord); border-radius: 6px; background: #fff;
+}
+input:focus, select:focus { outline: 2px solid #9fd3c7; border-color: var(--pf-primaire); }
+input[readonly] { background: var(--pf-fond); color: var(--pf-gris); }
+.aide { font-weight: 400; font-size: 0.8rem; color: var(--pf-gris); }
+.invalide { font-weight: 400; font-size: 0.8rem; color: var(--pf-danger); }
+
+/* Petits ecrans : le tableau devient une liste de cartes. */
+@media (max-width: 720px) {
+  table, thead, tbody, tr, th, td { display: block; }
+  thead { display: none; }
+  tr { border: 1px solid var(--pf-bord); border-radius: 10px; margin-bottom: 0.75rem; padding: 0.5rem; background: #fff; }
+  td { border: none; padding: 0.3rem 0.25rem; text-align: left !important; }
+  td::before { content: attr(data-titre) ' : '; font-weight: 600; color: var(--pf-gris); }
+}

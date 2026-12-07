@@ -1,0 +1,68 @@
+<div class="barre">
+  <h1>Mes offres</h1>
+  <div class="actions">
+    <button type="button" class="secondaire" (click)="charger()" [disabled]="chargement()">Actualiser</button>
+    <a class="bouton" routerLink="../offres/nouvelle">Nouvelle offre</a>
+  </div>
+</div>
+
+<app-supplier-erreur [erreur]="erreur()" (recharger)="charger()" />
+@if (succes(); as s) {
+  <div class="message succes" role="status">{{ s }}</div>
+}
+
+@if (chargement()) {
+  <p class="chargement">Chargement de vos offres...</p>
+} @else if (offres().length === 0 && !erreur()) {
+  <div class="carte vide">
+    <p>Vous n'avez encore aucune offre.</p>
+    <a class="bouton" routerLink="../offres/nouvelle">Creer ma premiere offre</a>
+  </div>
+} @else if (offres().length > 0) {
+  <table>
+    <thead>
+      <tr>
+        <th>Medicament (id Inventory)</th>
+        <th class="nombre">Prix unitaire</th>
+        <th class="nombre">Stock disponible</th>
+        <th>Etat</th>
+        <th>Disponibilite</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (offre of offres(); track offre.id) {
+        <tr>
+          <td data-titre="Medicament">n° {{ offre.medicamentIdExterne }}<br /><span class="code">{{ offre.id }}</span></td>
+          <td data-titre="Prix" class="nombre">{{ offre.prixUnitaire | number: '1.2-4' }} {{ offre.devise }}</td>
+          <td data-titre="Stock" class="nombre">{{ offre.quantiteDisponible }}</td>
+          <td data-titre="Etat">
+            <span class="pastille" [class.active]="offre.active" [class.inactive]="!offre.active">
+              {{ offre.active ? 'Active' : 'Inactive' }}
+            </span>
+          </td>
+          <td data-titre="Disponibilite">
+            <div class="actions">
+              <input #qte type="number" min="1" value="1" style="width: 5rem" aria-label="Quantite a verifier" />
+              <button type="button" class="secondaire" [disabled]="enCours() === offre.id" (click)="verifierDisponibilite(offre, qte.value)">Verifier</button>
+            </div>
+            @if (disponibilites()[offre.id]; as d) {
+              <span class="aide">
+                {{ d.disponible ? 'Disponible' : 'Non disponible' }} pour {{ d.quantiteDemandee }} (stock {{ d.quantiteDisponible }}{{ d.active ? '' : ', offre inactive' }})
+              </span>
+            }
+          </td>
+          <td data-titre="Actions">
+            <div class="actions">
+              <a class="bouton secondaire" [routerLink]="['../offres', offre.id, 'modifier']">Modifier</a>
+              <button type="button" class="secondaire" [disabled]="enCours() === offre.id" (click)="basculerActivation(offre)">
+                {{ offre.active ? 'Desactiver' : 'Activer' }}
+              </button>
+              <button type="button" class="danger" [disabled]="enCours() === offre.id" (click)="supprimer(offre)">Supprimer</button>
+            </div>
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+}

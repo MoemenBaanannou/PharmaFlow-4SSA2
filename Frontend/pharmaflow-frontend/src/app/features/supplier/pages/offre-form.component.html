@@ -1,0 +1,56 @@
+<div class="barre">
+  <h1>{{ modeModification() ? 'Modifier une offre' : 'Nouvelle offre' }}</h1>
+  <a class="bouton secondaire" routerLink="/supplier/mes-offres">Retour a mes offres</a>
+</div>
+
+<app-supplier-erreur [erreur]="erreur()" (recharger)="charger()" />
+@if (succes(); as s) {
+  <div class="message succes" role="status">{{ s }}</div>
+}
+@if (offreDAutrui()) {
+  <div class="message alerte">
+    <strong>Cette offre appartient a un autre fournisseur.</strong>
+    Supplier refusera toute modification (controle cote serveur).
+  </div>
+}
+
+@if (chargement()) {
+  <p class="chargement">Chargement de l'offre...</p>
+} @else {
+  <form class="carte" [formGroup]="formulaire" (ngSubmit)="enregistrer()" novalidate>
+    <div class="champs">
+      <label>
+        Medicament (id Pharmacy Inventory)
+        <input type="number" min="1" step="1" formControlName="medicamentIdExterne" [readonly]="modeModification()" />
+        @if (modeModification()) {
+          <span class="aide">Le medicament d'une offre ne change pas.</span>
+        } @else {
+          <span class="aide">Identifiant numerique du medicament ; Supplier verifie son existence aupres d'Inventory.</span>
+        }
+        @if (invalide('medicamentIdExterne')) { <span class="invalide">Entier strictement positif obligatoire.</span> }
+      </label>
+      <label>
+        Prix unitaire
+        <input type="number" min="0.0001" step="0.0001" formControlName="prixUnitaire" />
+        @if (invalide('prixUnitaire')) { <span class="invalide">Prix positif, 4 decimales au plus.</span> }
+      </label>
+      <label>
+        Devise
+        <input type="text" maxlength="3" formControlName="devise" style="text-transform: uppercase" />
+        <span class="aide">Code ISO a 3 lettres majuscules (ex. TND, EUR).</span>
+        @if (invalide('devise')) { <span class="invalide">3 lettres majuscules.</span> }
+      </label>
+      <label>
+        Quantite disponible
+        <input type="number" min="0" step="1" formControlName="quantiteDisponible" />
+        @if (invalide('quantiteDisponible')) { <span class="invalide">Entier positif ou nul.</span> }
+      </label>
+    </div>
+    <div class="actions">
+      <button type="submit" [disabled]="envoi()">{{ envoi() ? 'Enregistrement...' : 'Enregistrer' }}</button>
+      @if (modeModification()) {
+        <button type="button" class="secondaire" (click)="charger()" [disabled]="envoi()">Annuler les changements</button>
+      }
+    </div>
+  </form>
+}
