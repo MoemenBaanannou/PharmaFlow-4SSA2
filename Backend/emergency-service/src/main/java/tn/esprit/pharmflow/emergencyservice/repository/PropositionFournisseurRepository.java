@@ -11,5 +11,7 @@ public interface PropositionFournisseurRepository extends JpaRepository<Proposit
 
     List<PropositionFournisseur> findAllByDemandeUrgente_IdOrderById(Long demandeUrgenteId);
 
+    List<PropositionFournisseur> findAllByFournisseurUserIdOrderById(Long supplierId);
+
     Optional<PropositionFournisseur> findByIdAndDemandeUrgente_Id(Long id, Long demandeUrgenteId);
 }

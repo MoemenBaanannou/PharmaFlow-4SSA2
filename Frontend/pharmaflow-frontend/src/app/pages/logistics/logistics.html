@@ -1,0 +1,200 @@
+<header class="ph-header">
+  <div class="ph-header-inner">
+    <a class="ph-brand" routerLink="/" aria-label="PharmFlow, accueil">
+      <span class="ph-mark" aria-hidden="true">+</span>
+      <span>PharmFlow<small>ESPACE LOGISTIQUE</small></span>
+    </a>
+    <nav aria-label="Navigation logistique">
+      @for (option of filters; track option.key) {
+        <button class="ph-nav-button" type="button" [attr.aria-pressed]="filter() === option.key" (click)="filter.set(option.key)">{{ option.label }}</button>
+      }
+    </nav>
+    <div class="ph-workspaces">
+      <a class="ph-admin" routerLink="/pharmacie">Espace pharmacien <span aria-hidden="true">↗</span></a>
+      <a class="ph-admin" routerLink="/espace-fournisseur">Espace fournisseur <span aria-hidden="true">↗</span></a>
+      <a class="ph-admin" routerLink="/administration">Back office <span aria-hidden="true">↗</span></a>
+      <app-inbox-link role="logistics" />
+      <app-workspace-account role="logistics" />
+    </div>
+  </div>
+</header>
+
+<main class="ph-content">
+  <div class="ph-context">
+    <span>Équipe logistique</span>
+    <span class="ph-demo"><i></i> Données de démonstration</span>
+  </div>
+  <section class="ph-view-head logistics-hero" aria-labelledby="logistics-title">
+    <div class="ph-view-summary">
+      <span class="ph-view-icon" aria-hidden="true">➜</span>
+      <div><h1 id="logistics-title">Espace logistique</h1><p>Affectez les livraisons prêtes et mettez leur suivi à jour.</p></div>
+    </div>
+  </section>
+
+  <section class="ph-metrics" aria-label="Résumé des livraisons">
+    @for (metric of metrics(); track metric.label) {
+      <article><span [class]="'ph-metric-icon ' + metric.tone" aria-hidden="true">{{ metric.icon }}</span><div><strong>{{ metric.count }}</strong><span>{{ metric.label }}</span></div></article>
+    }
+  </section>
+
+  <p class="logistics-feedback" role="status">{{ feedback() }}</p>
+
+  <div class="ph-grid logistics-grid">
+    <section class="ph-panel" aria-labelledby="shipment-list-title">
+      <div class="ph-panel-head"><h2 id="shipment-list-title">{{ filter() === 'unassigned' ? 'Livraisons à affecter' : 'Livraisons' }}</h2><p>Sélectionnez une commande pour consulter sa destination et son suivi.</p></div>
+      <div class="logistics-search">
+        <label for="logistics-search">Rechercher une livraison</label>
+        <input #query id="logistics-search" type="search" placeholder="Commande, pharmacie ou médicament" (input)="search.set(query.value)">
+      </div>
+      <ul class="ph-requests">
+        @for (shipment of visible(); track shipment.id) {
+          @let status = stageInfo(shipment.delivery.stage);
+          <li>
+            <button class="ph-request" type="button" [attr.aria-pressed]="selected()?.id === shipment.id" (click)="select(shipment.id, detail)">
+              <span class="logistics-item-icon" aria-hidden="true">➜</span>
+              <span class="ph-request-text"><strong>CMD-{{ shipment.delivery.id }} · {{ pharmacyName(shipment.pharmacyId) }}</strong><small>{{ shipment.medicine }} · {{ shipment.delivery.offer.quantity }} unités</small></span>
+              <span [class]="'ph-status ph-' + status.tone">{{ status.short }}</span>
+              <span class="ph-chevron" aria-hidden="true">›</span>
+            </button>
+          </li>
+        } @empty {
+          <li class="ph-empty">{{ search().trim() ? 'Aucun résultat pour cette recherche.' : 'Aucune livraison dans cette vue.' }}</li>
+        }
+      </ul>
+    </section>
+
+    <section #detail class="ph-panel ph-detail" aria-labelledby="shipment-title" tabindex="-1">
+      @if (selected(); as shipment) {
+        @let package = shipment.delivery;
+        @let destination = pharmacyFor(shipment.pharmacyId);
+        @let assignee = driverFor(package.driverId);
+        @let status = stageInfo(package.stage);
+        <div class="ph-panel-head logistics-detail-head">
+          <div>
+            <span class="ph-reference">CMD-{{ package.id }} · URG-{{ shipment.id }}</span>
+            <h2 id="shipment-title">{{ pharmacyName(shipment.pharmacyId) }}</h2>
+          </div>
+          <span [class]="'ph-status ph-' + status.tone">{{ status.short }}</span>
+        </div>
+        <div class="ph-detail-body logistics-detail-body">
+          <div class="logistics-shipment-info">
+            @if (package.pickup; as pickup) {
+              <section class="logistics-card" aria-labelledby="logistics-pickup-title">
+                <h3 id="logistics-pickup-title">Enlèvement chez le fournisseur</h3>
+                <address>{{ pickup.address }}</address>
+                <p class="logistics-contact">{{ pickup.contact }}</p>
+                <dl class="logistics-package-meta">
+                  <div><dt>Date et heure</dt><dd><time [attr.datetime]="pickup.scheduledAt">{{ pickupTime(pickup.scheduledAt) }}</time></dd></div>
+                </dl>
+              </section>
+            }
+            <section class="logistics-card" aria-labelledby="destination-title">
+              <h3 id="destination-title">Destination</h3>
+              <address>{{ destination?.address ?? 'Adresse indisponible' }}</address>
+            </section>
+
+            <section class="logistics-card" aria-labelledby="driver-title">
+              <h3 id="driver-title">Livreur</h3>
+              @if (assignee) {
+                <strong>{{ assignee.name }}</strong>
+                <p class="logistics-contact">{{ assignee.email }}</p>
+              } @else {
+                <p class="logistics-contact">Aucun livreur affecté</p>
+                @if (package.stage === 'ready') {
+                  <button type="button" class="ph-button ph-primary" (click)="openAssignment(shipment, assignDialog)">Affecter un livreur</button>
+                }
+              }
+            </section>
+
+            <section class="logistics-card logistics-package" aria-labelledby="package-title">
+              <h3 id="package-title">Contenu du colis</h3>
+              <table aria-labelledby="package-title">
+                <thead><tr><th scope="col">Médicament</th><th scope="col">Prévu</th>@if (package.stage === 'received') { <th scope="col">Reçu</th> }</tr></thead>
+                <tbody>
+                  @for (line of lines(shipment); track $index) {
+                    <tr><td>{{ line.medicine }}</td><td>{{ line.quantity }} unités</td>
+                      @if (package.stage === 'received') { <td>{{ line.received ?? line.quantity }}</td> }
+                    </tr>
+                  }
+                </tbody>
+              </table>
+              <dl class="logistics-package-meta">
+                <div><dt>Fournisseur</dt><dd>{{ package.offer.supplier }}</dd></div>
+                <div><dt>Délai annoncé</dt><dd>{{ package.offer.estimate }}</dd></div>
+              </dl>
+            </section>
+          </div>
+
+          <section class="logistics-card logistics-tracking" aria-labelledby="tracking-title">
+            <h3 id="tracking-title">Suivi de livraison</h3>
+            <ol class="logistics-timeline">
+              @let current = step(package.stage);
+              @for (stage of stages; track stage.key; let index = $index) {
+                <li [class.complete]="index < current || package.stage === 'received'" [attr.aria-current]="index === current ? 'step' : null">
+                  <span class="logistics-timeline-marker" aria-hidden="true">{{ index < current || package.stage === 'received' ? '✓' : '' }}</span>
+                  <span>{{ stage.label }}</span>
+                </li>
+              }
+            </ol>
+            @if (package.driverId && transitions[package.stage]; as transition) {
+              <button type="button" class="ph-button ph-primary" (click)="advance(shipment)">{{ transition.action }}</button>
+            } @else if (package.stage === 'confirmed') {
+              <p class="logistics-state">En attente de la préparation par le fournisseur.</p>
+            } @else if (package.stage === 'delivered') {
+              <p class="logistics-state">En attente de confirmation par la pharmacie.</p>
+            }
+          </section>
+        </div>
+      } @else {
+        <div class="ph-panel-head">
+          <h2 id="shipment-title">Aucune livraison à afficher</h2>
+          <p>{{ search().trim() ? 'Essayez un autre terme ou effacez la recherche.' : 'Sélectionnez une autre vue pour consulter vos livraisons.' }}</p>
+        </div>
+      }
+    </section>
+  </div>
+  <section class="ph-panel logistics-returns" aria-labelledby="returns-title">
+    <div class="ph-panel-head"><h2 id="returns-title">Retours autorisés</h2><p>Suivez la collecte et la réception des articles retournés.</p></div>
+    <div class="ph-detail-body">
+      @for (claim of returns(); track claim.id) {
+        @if (claim.returnStage; as stage) {
+          <article class="logistics-card">
+            <h3>RET-{{ claim.id }} · CMD-{{ claim.orderId }}</h3>
+            <p class="ph-subtle">{{ pharmacyName(claim.pharmacyId) }} · {{ returnStages[stage] }}</p>
+            <ul>
+              @for (line of claim.lines; track $index) { <li>{{ line.medicine }} · {{ line.quantity }} unités</li> }
+            </ul>
+            @if (stage !== 'received') {
+              <button type="button" class="ph-button ph-primary" (click)="advanceReturn(claim.id)">
+                {{ stage === 'authorized' ? 'Confirmer la collecte du retour' : 'Confirmer la réception du retour' }}
+              </button>
+            }
+          </article>
+        }
+      } @empty {
+        <p class="ph-subtle">Aucun retour autorisé pour le moment.</p>
+      }
+    </div>
+  </section>
+</main>
+
+<dialog #assignDialog class="ph-modal" aria-labelledby="assign-title" (close)="assignment.set(undefined)">
+  @if (assignment(); as shipment) {
+    <div class="dialog-head">
+      <div><h2 id="assign-title">Affecter un livreur</h2><p>CMD-{{ shipment.delivery.id }} · {{ pharmacyName(shipment.pharmacyId) }}</p></div>
+      <button type="button" class="close" aria-label="Fermer" (click)="assignDialog.close()">×</button>
+    </div>
+    <form #form (submit)="assign($event, form, assignDialog)">
+      <label>Livreur
+        <select name="driver" required>
+          <option value="">Choisir un livreur</option>
+          @for (person of roster; track person.id) { <option [value]="person.id">{{ person.name }}</option> }
+        </select>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="ph-button ph-secondary" (click)="assignDialog.close()">Annuler</button>
+        <button type="submit" class="ph-button ph-primary">Confirmer l’affectation</button>
+      </div>
+    </form>
+  }
+</dialog>

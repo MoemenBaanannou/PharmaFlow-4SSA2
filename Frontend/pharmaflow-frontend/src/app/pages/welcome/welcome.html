@@ -1,0 +1,53 @@
+<div class="welcome">
+  <header class="welcome-header">
+    <div class="welcome-wrap welcome-header-inner">
+      <a class="welcome-brand" routerLink="/" aria-label="PharmFlow, accueil">
+        <span class="welcome-brand-mark" aria-hidden="true">+</span>
+        <span>PharmFlow</span>
+      </a>
+      <nav class="welcome-header-actions" aria-label="Navigation principale">
+        <a class="welcome-header-link" routerLink="/evenements">Campagnes</a>
+        <a class="welcome-header-link" href="#espaces" (click)="showWorkspaces($event, spaces)">Choisir un espace <span aria-hidden="true">↓</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="welcome-wrap">
+    <section class="welcome-hero" aria-labelledby="welcome-title">
+      <div class="welcome-copy">
+        <h1 id="welcome-title">Le bon médicament, <em>au bon moment.</em></h1>
+        <p>PharmFlow relie les pharmacies, les fournisseurs et les équipes de gestion pour suivre les stocks, coordonner les urgences et réceptionner les livraisons.</p>
+        <a class="welcome-primary" href="#espaces" (click)="showWorkspaces($event, spaces)">Découvrir les espaces <span aria-hidden="true">↓</span></a>
+      </div>
+      <figure class="welcome-visual">
+        <img src="images/pharmacy-hero.jpg" alt="Deux pharmaciennes vérifient des médicaments en rayon." fetchpriority="high">
+      </figure>
+    </section>
+
+    <section #spaces id="espaces" class="welcome-spaces" aria-labelledby="spaces-title" tabindex="-1">
+      <div class="welcome-section-heading">
+        <div><h2 id="spaces-title">Choisissez votre espace</h2><p>Connectez-vous ou explorez la démo avec des données fictives.</p></div>
+      </div>
+      <div class="welcome-grid">
+        @for (workspace of workspaces; track workspace.role) {
+          <article class="welcome-card" [class]="'welcome-card welcome-' + workspace.role">
+            <span class="welcome-card-icon" aria-hidden="true">{{ workspace.icon }}</span>
+            <h3>{{ workspace.label }}</h3>
+            <p>{{ workspace.description }}</p>
+            <div class="welcome-card-actions">
+              <a class="welcome-login" [routerLink]="workspace.login" [attr.aria-label]="'Se connecter — ' + workspace.label">Se connecter <span aria-hidden="true">→</span></a>
+              @if (workspace.role !== 'admin') {
+                <a class="welcome-demo" [routerLink]="workspace.home" [attr.aria-label]="'Ouvrir la démo — ' + workspace.label">Ouvrir la démo</a>
+              }
+            </div>
+          </article>
+        }
+      </div>
+    </section>
+  </main>
+
+  <footer class="welcome-footer welcome-wrap">
+    <span>PharmFlow</span>
+    <a href="https://www.pexels.com/photo/women-looking-at-the-medicine-bottles-at-the-shelves-8657370/">Photo de cottonbro studio</a>
+  </footer>
+</div>

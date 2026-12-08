@@ -1,0 +1,118 @@
+<main class="main">
+  <div class="page-heading">
+    <div><h1>Utilisateurs et rôles</h1><p>Gérez les comptes et leur accès à PharmFlow.</p></div>
+    <button class="button primary" type="button" [disabled]="busy()" (click)="openEditor(editor, userForm)">Nouvel utilisateur</button>
+  </div>
+
+  @if (error() && !editor.open && !deleteDialog.open) { <p class="user-error" role="alert">{{ error() }}</p> }
+  @if (feedback()) { <p class="user-feedback" role="status">{{ feedback() }}</p> }
+
+  <section class="panel user-directory" aria-labelledby="user-list-title" [attr.aria-busy]="busy()">
+    <div class="panel-head directory-toolbar">
+      <div>
+        <h2 id="user-list-title">Annuaire des utilisateurs</h2>
+        <p>{{ users().length }} {{ users().length === 1 ? 'compte' : 'comptes' }}</p>
+      </div>
+      <div class="directory-tools">
+        <label class="search"><span aria-hidden="true"></span>
+          <input #search type="search" aria-label="Rechercher un utilisateur" placeholder="Rechercher…" [value]="query()" (input)="query.set(search.value)">
+        </label>
+        <button class="button secondary" type="button" [disabled]="busy()" (click)="refresh()">Actualiser</button>
+      </div>
+    </div>
+    <table class="user-table" role="table" aria-labelledby="user-list-title">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">Utilisateur</th>
+          <th role="columnheader" scope="col">Rôle</th>
+          <th role="columnheader" scope="col">Statut</th>
+          <th role="columnheader" scope="col">Actions</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        @for (user of visible(); track user.id) {
+          @let state = statuses[user.statut];
+          <tr role="row">
+            <td class="user-identity" role="cell">
+              <div class="user-person">
+                <span class="user-avatar" aria-hidden="true">{{ initials(user.nom) }}</span>
+                <div>
+                  <strong>{{ user.nom }}</strong>
+                  <small>{{ user.email }}</small>
+                  @if (user.pharmacieId; as id) { <small class="user-pharmacy">{{ pharmacyById(id)?.name ?? id }}</small> }
+                </div>
+              </div>
+            </td>
+            <td class="user-role" role="cell">{{ roles[user.role] }}</td>
+            <td class="user-state" role="cell"><span [class]="'status ' + state.tone"><i aria-hidden="true"></i>{{ state.label }}</span></td>
+            <td class="user-row-controls" role="cell">
+              <div class="user-actions">
+                <button class="button secondary" type="button" [disabled]="busy()" (click)="openEditor(editor, userForm, user)" [attr.aria-label]="'Modifier ' + user.nom">Modifier</button>
+                <button class="button user-status-action" type="button" [disabled]="busy()" (click)="changeStatus(user)" [attr.aria-label]="(user.statut === 'ACTIF' ? 'Désactiver ' : 'Activer ') + user.nom">{{ user.statut === 'ACTIF' ? 'Désactiver' : 'Activer' }}</button>
+                <button class="button user-delete" type="button" [disabled]="busy()" (click)="openDelete(user, deleteDialog)" [attr.aria-label]="'Supprimer ' + user.nom">Supprimer</button>
+              </div>
+            </td>
+          </tr>
+        } @empty {
+          <tr role="row"><td role="cell" class="empty" colspan="4">{{ busy() ? 'Chargement des utilisateurs…' : query() ? 'Aucun utilisateur ne correspond à votre recherche.' : 'Aucun utilisateur enregistré.' }}</td></tr>
+        }
+      </tbody>
+    </table>
+  </section>
+</main>
+
+<dialog #editor aria-labelledby="edit-user-title" (close)="selected.set(undefined); username() && error.set('')">
+  <div class="dialog-head">
+    <h2 id="edit-user-title">{{ selected() ? 'Modifier l’utilisateur' : 'Nouvel utilisateur' }}</h2>
+    <button class="close" type="button" aria-label="Fermer" [disabled]="busy()" (click)="editor.close()">×</button>
+  </div>
+  <form #userForm (submit)="save($event, userForm, editor)">
+    <label>Nom complet <input name="nom" required maxlength="100" pattern=".*\S.*" [value]="selected()?.nom ?? ''"></label>
+    <label>Adresse e-mail <input name="email" type="email" required maxlength="254" [value]="selected()?.email ?? ''"></label>
+    <label>Rôle
+      <select #roleField name="role" required (change)="editorRole.set(roleField.value)">
+        <option value="">Choisir un rôle</option>
+        @for (role of roleOptions; track role[0]) {
+          <option [value]="role[0]" [selected]="role[0] === selected()?.role">{{ role[1] }}</option>
+        }
+      </select>
+    </label>
+    @if (editorRole() === 'PHARMACIEN') {
+      <label>Pharmacie
+        <select name="pharmacieId" required>
+          <option value="">Choisir une pharmacie</option>
+          @for (pharmacy of pharmacies; track pharmacy.id) {
+            <option [value]="pharmacy.id" [selected]="pharmacy.id === selected()?.pharmacieId">{{ pharmacy.name }}</option>
+          }
+        </select>
+      </label>
+    }
+    <label>Nouveau mot de passe (facultatif)
+      <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128">
+    </label>
+    <label>Statut
+      <select name="statut" required>
+        @for (status of statusOptions; track status[0]) {
+          <option [value]="status[0]" [selected]="status[0] === (selected()?.statut ?? 'INVITE')">{{ status[1].label }}</option>
+        }
+      </select>
+    </label>
+    @if (error() && editor.open) { <p class="user-error" role="alert">{{ error() }}</p> }
+    <div class="dialog-actions">
+      <button class="button secondary" type="button" [disabled]="busy()" (click)="editor.close()">Annuler</button>
+      <button class="button primary" type="submit" [disabled]="busy()">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog #deleteDialog aria-labelledby="delete-user-title" (close)="deleting.set(undefined); username() && error.set('')">
+  @if (deleting(); as user) {
+    <div class="dialog-head"><h2 id="delete-user-title">Supprimer cet utilisateur ?</h2></div>
+    <p class="record-note">{{ user.nom }} · {{ user.email }}</p>
+    @if (error() && deleteDialog.open) { <p class="user-error" role="alert">{{ error() }}</p> }
+    <div class="dialog-actions">
+      <button class="button secondary" type="button" [disabled]="busy()" (click)="deleteDialog.close()">Annuler</button>
+      <button class="button danger" type="button" [disabled]="busy()" (click)="remove(user, deleteDialog)">Confirmer la suppression</button>
+    </div>
+  }
+</dialog>

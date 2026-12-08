@@ -1,0 +1,367 @@
+@let active = view();
+@let section = currentView();
+@let shipmentView = active === 'orders' || active === 'deliveries';
+@let liveOrders = liveUser()?.managed && active === 'orders';
+@let liveEmergency = liveUser()?.managed && (active === 'overview' || active === 'emergencies' || active === 'suppliers');
+
+<header class="ph-header">
+  <div class="ph-header-inner">
+    <a class="ph-brand" routerLink="/pharmacie" aria-label="PharmFlow, espace pharmacien" (click)="!campaignPage && changeView('overview')">
+      <span class="ph-mark" aria-hidden="true">+</span>
+      <span>PharmFlow<small>ESPACE PHARMACIEN</small></span>
+    </a>
+    <nav aria-label="Services de la pharmacie">
+      @for (entry of navigation; track entry[0]) {
+        <button class="ph-nav-button" type="button" [attr.aria-pressed]="!campaignPage && active === entry[0]" (click)="changeView(entry[0])">
+          <span aria-hidden="true">{{ entry[1].icon }}</span> {{ entry[1].label }}
+        </button>
+      }
+      <a class="ph-nav-button" routerLink="/pharmacie/campagnes" [attr.aria-current]="campaignPage ? 'page' : null"><span aria-hidden="true">✿</span> Mes campagnes</a>
+    </nav>
+    <div class="ph-workspaces">
+      <a class="ph-admin" routerLink="/espace-fournisseur">Espace fournisseur <span aria-hidden="true">↗</span></a>
+      <a class="ph-admin" routerLink="/logistique">Espace logistique <span aria-hidden="true">↗</span></a>
+      <a class="ph-admin" routerLink="/administration">Back office <span aria-hidden="true">↗</span></a>
+      <app-inbox-link role="pharmacist" />
+      <app-workspace-account role="pharmacist" />
+    </div>
+  </div>
+</header>
+
+<main class="ph-content">
+  <div class="ph-context">
+    <span>{{ pharmacy() }}</span>
+    <span class="ph-demo"><i></i> {{ (liveEmergency || liveOrders) && !campaignPage ? "Service Urgences" : "Données de démonstration" }}</span>
+  </div>
+
+  @if (campaignPage) {
+    <app-campaign-page [pharmacyMode]="true" />
+  } @else {
+    @if (active === 'overview') {
+      <section class="ph-hero" aria-labelledby="ph-title">
+        <div class="ph-hero-copy">
+          <h1 id="ph-title">Votre espace<br>pharmacien<span>.</span></h1>
+          <p>{{ liveEmergency ? "Déclarez un besoin urgent et suivez les propositions des fournisseurs." : section.description }}</p>
+          <button type="button" class="ph-button ph-primary" (click)="openRequest(newRequest, form)"><span aria-hidden="true">+</span> {{ liveEmergency ? "Gérer mes urgences" : "Nouvelle demande urgente" }}</button>
+        </div>
+        <div class="ph-visual" aria-hidden="true"><i class="ph-orbit"></i><i class="ph-orbit ph-orbit-inner"></i><span class="ph-capsule"><i></i></span><span class="ph-cross ph-cross-main">+</span><span class="ph-cross ph-cross-small">+</span><span class="ph-orbit-dot"></span></div>
+      </section>
+
+      @if (!liveEmergency) {
+      <section class="ph-metrics" aria-label="Résumé des demandes">
+        <article>
+          <span class="ph-metric-icon" aria-hidden="true">▤</span>
+          <div><strong>{{ urgentRequests().length }}</strong><span>Demandes enregistrées</span></div>
+        </article>
+        <article>
+          <span class="ph-metric-icon ph-metric-amber" aria-hidden="true">◇</span>
+          <div><strong>{{ offersAvailable() }}</strong><span>Demandes avec des offres</span></div>
+        </article>
+        <article>
+          <span class="ph-metric-icon ph-metric-blue" aria-hidden="true">➜</span>
+          <div><strong>{{ deliveriesActive() }}</strong><span>Livraisons à suivre</span></div>
+        </article>
+      </section>
+      }
+    } @else {
+      <section class="ph-view-head" aria-labelledby="ph-title">
+        <div class="ph-view-summary">
+          <span class="ph-view-icon" aria-hidden="true">{{ section.icon }}</span>
+          <div><h1 id="ph-title">{{ section.title }}</h1><p>{{ liveEmergency && active === "suppliers" ? "Comparez les quantités et les prix unitaires proposés par les fournisseurs." : section.description }}</p></div>
+        </div>
+        @if (active === 'emergencies' && !liveEmergency) {
+          <button type="button" class="ph-button ph-primary" (click)="openRequest(newRequest, form)"><span aria-hidden="true">+</span> Nouvelle demande urgente</button>
+        } @else if (active === 'orders') {
+          <button type="button" class="ph-button ph-primary" (click)="openOrder(orderEditor, orderForm)"><span aria-hidden="true">+</span> {{ liveOrders ? 'Nouvelle commande de démonstration' : 'Nouvelle commande' }}</button>
+        }
+      </section>
+    }
+
+    @if (liveOrders) {
+      @if (liveUser()?.userId; as userId) {
+        <app-emergency-workspace class="pharmacy-urgent-orders" view="orders" [userId]="userId" [initialRequestId]="urgentOrderRequestId()" />
+      } @else {
+        <p role="alert">Le service Utilisateurs n’a pas fourni votre identifiant.</p>
+      }
+    }
+    @if (liveEmergency) {
+      @if (liveUser()?.userId; as userId) {
+        <app-emergency-workspace [view]="active === 'suppliers' ? 'received' : 'pharmacist'" [userId]="userId" [requestedMedicine]="requestedMedicine()" (orderOpened)="openUrgentOrder($event)" />
+      } @else {
+        <p role="alert">Votre session est active, mais le service Utilisateurs n’a pas fourni votre identifiant. Réessayez après avoir redémarré le service.</p>
+      }
+    } @else if (active === 'stock') {
+      <app-stock-lookup [pharmacyId]="pharmacyId()" (requestMedicine)="openRequest(newRequest, form, $event)" />
+    } @else if (active === 'claims') {
+      <app-claim-cases [pharmacyId]="pharmacyId()" [initialClaimId]="claimSelection()" />
+    } @else {
+      <div class="ph-grid">
+        <section class="ph-panel" aria-labelledby="ph-requests-title">
+          <div class="ph-panel-head"><h2 id="ph-requests-title">{{ liveOrders ? "Commandes de démonstration" : section.list }}</h2><p>{{ section.guide }}</p></div>
+          @if (active !== 'suppliers' && active !== 'orders') {
+            <div class="ph-filters" role="group" aria-label="Filtrer par statut">
+              <button type="button" [attr.aria-pressed]="filter() === 'all'" (click)="filter.set('all')">Toutes</button>
+              <button type="button" [attr.aria-pressed]="filter() === 'active'" (click)="filter.set('active')">En cours</button>
+              <button type="button" [attr.aria-pressed]="filter() === 'received'" (click)="filter.set('received')">Réceptionnées</button>
+            </div>
+          }
+          <ul class="ph-requests">
+            @for (request of visible(); track request.id) {
+              @let state = status(request);
+              <li>
+                <button type="button" class="ph-request" [attr.aria-pressed]="selected()?.id === request.id" (click)="select(request.id, detailPanel)">
+                  <span class="ph-med-icon" aria-hidden="true"><i></i></span>
+                  <span class="ph-request-text">
+                    <strong>{{ request.medicine }}</strong>
+                    <small>
+                      @if (shipmentView && request.delivery) { CMD-{{ request.delivery.id }} } @else { URG-{{ request.id }} }
+                      · {{ request.quantity }} unités
+                      @if (!shipmentView) { · {{ request.date }} }
+                    </small>
+                  </span>
+                  <span [class]="'ph-status ph-' + state.tone">{{ state.label }}</span>
+                  <span class="ph-chevron" aria-hidden="true">›</span>
+                </button>
+              </li>
+            } @empty {
+              <li class="ph-empty">{{ section.empty }}</li>
+            }
+          </ul>
+        </section>
+
+        <section #detailPanel id="suivi" class="ph-panel ph-detail" aria-labelledby="ph-detail-title" tabindex="-1">
+          @if (selected(); as request) {
+            <div class="ph-panel-head">
+              <span class="ph-reference">
+                @if (shipmentView && request.delivery) { CMD-{{ request.delivery.id }} } @else { URG-{{ request.id }} }
+                · {{ request.quantity }} unités
+              </span>
+              <h2 id="ph-detail-title">{{ request.medicine }}</h2>
+            </div>
+
+            @if (active === 'emergencies') {
+              @let state = status(request);
+              <div class="ph-detail-body">
+                <h3>État de la demande</h3>
+                <dl class="ph-facts">
+                  <div><dt>Date de création</dt><dd>{{ request.date }}</dd></div>
+                  <div><dt>Quantité demandée</dt><dd>{{ request.quantity }} unités</dd></div>
+                  <div><dt>Statut</dt><dd><span [class]="'ph-status ph-' + state.tone">{{ state.label }}</span></dd></div>
+                </dl>
+                @if (request.delivery) {
+                  <button class="ph-button ph-secondary" type="button" (click)="changeView('orders', request.id)">Voir la commande <span aria-hidden="true">→</span></button>
+                } @else {
+                  <button class="ph-button ph-secondary" type="button" (click)="changeView('suppliers', request.id)">Voir les propositions reçues <span aria-hidden="true">→</span></button>
+                }
+              </div>
+            } @else if (request.delivery; as delivery) {
+              @if (active === 'orders') {
+                <div class="ph-detail-body">
+                  <div class="ph-detail-heading"><h3>Articles commandés</h3><span>{{ status(request).label }}</span></div>
+                  <p class="ph-subtle">{{ delivery.offer.supplier }}</p>
+                  <div class="flow-table-wrap">
+                    <table class="flow-table">
+                      <thead><tr><th scope="col">Médicament</th><th scope="col">Qté</th><th scope="col">Prix unitaire</th><th scope="col">Sous-total</th></tr></thead>
+                      <tbody>
+                        @for (line of lines(request); track $index) {
+                          <tr><td>{{ line.medicine }}</td><td>{{ line.quantity }}</td><td>{{ price(line.unitPrice) }}</td><td>{{ price(line.unitPrice * line.quantity) }}</td></tr>
+                        }
+                      </tbody>
+                      <tfoot><tr><th colspan="3" scope="row">Montant total</th><td>{{ price(total(request)) }}</td></tr></tfoot>
+                    </table>
+                  </div>
+                  @if (!delivery.cancelled) {
+                    <div class="dialog-actions flow-actions">
+                      <button class="ph-button ph-secondary" type="button" (click)="changeView('deliveries', request.id)">Suivre la livraison <span aria-hidden="true">→</span></button>
+                      @if (delivery.stage === 'confirmed') {
+                        <button class="ph-button ph-secondary" type="button" (click)="orderCancel.showModal()">Annuler la commande</button>
+                        <dialog #orderCancel class="ph-modal" aria-labelledby="order-cancel-title">
+                          <h2 id="order-cancel-title">Annuler CMD-{{ delivery.id }} ?</h2>
+                          <p class="ph-subtle">Les quantités réservées seront remises à disposition.</p>
+                          <div class="dialog-actions">
+                            <button class="ph-button ph-secondary" type="button" (click)="orderCancel.close()">Revenir</button>
+                            <button class="ph-button ph-primary" type="button" (click)="cancelOrder(request, orderCancel)">Confirmer l’annulation</button>
+                          </div>
+                        </dialog>
+                      }
+                    </div>
+                  }
+                </div>
+              } @else {
+                <div class="ph-detail-body">
+                  <div class="ph-detail-heading"><h3>Suivi de la livraison</h3><span>CMD-{{ delivery.id }}</span></div>
+                  <p class="ph-subtle">{{ delivery.offer.supplier }}</p>
+                  <ol class="ph-steps">
+                    @let step = currentStep(request);
+                    @for (stage of stages; track stage.key; let index = $index) {
+                      <li [class.done]="index <= step" [attr.aria-current]="index === step ? 'step' : null">
+                        <span aria-hidden="true">{{ index < step || delivery.stage === 'received' ? '✓' : index + 1 }}</span> {{ stage.label }}
+                      </li>
+                    }
+                  </ol>
+                  @if (delivery.stage === 'delivered') {
+                    <p class="ph-subtle">Vérifiez les articles livrés avant de confirmer.</p>
+                    <button class="ph-button ph-secondary" type="button" (click)="openReceipt(request, receiptEditor)">Confirmer la réception</button>
+                  } @else if (delivery.stage === 'received') {
+                    <div class="flow-table-wrap">
+                      <table class="flow-table">
+                        <thead><tr><th scope="col">Médicament</th><th scope="col">Prévu</th><th scope="col">Reçu</th></tr></thead>
+                        <tbody>
+                          @for (line of lines(request); track $index) {
+                            <tr><td>{{ line.medicine }}</td><td>{{ line.quantity }}</td><td>{{ line.received ?? line.quantity }}</td></tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                    @if (claimFor(request.id); as claim) {
+                      <button class="ph-button ph-secondary" type="button" (click)="showClaim(claim.id)">Voir la réclamation <span aria-hidden="true">→</span></button>
+                    } @else {
+                      <button class="ph-button ph-secondary" type="button" (click)="openClaimForm(request, reportDialog)">Signaler un problème</button>
+                    }
+                  }
+                </div>
+              }
+            } @else if (pendingReservation(request.id); as reservation) {
+              <div class="ph-detail-body">
+                <div class="ph-detail-heading"><h3>Réservation en attente</h3><span>RSV-{{ reservation.id }}</span></div>
+                <p class="ph-subtle">{{ reservation.offer.quantity }} unités sont réservées chez {{ reservation.offer.supplier }} jusqu’à sa réponse.</p>
+              </div>
+            } @else if (request.proposals.length) {
+              <div class="ph-detail-body">
+                <div class="ph-detail-heading"><h3>Propositions fournisseurs</h3><span>{{ request.proposals.length }} offres</span></div>
+                @if (reservationIssue() === request.id) {
+                  <p class="ph-claim-error" role="alert">Cette offre n’est plus disponible pour la quantité demandée. Choisissez une autre offre.</p>
+                }
+                <div class="ph-offers">
+                  @for (offer of request.proposals; track offer.supplier) {
+                    <article class="ph-offer">
+                      <div class="ph-offer-top">
+                        <div><strong>{{ offer.supplier }}</strong><small>{{ offer.quantity }} unités · {{ offer.estimate }}</small></div>
+                        <div class="ph-offer-price"><strong>{{ price(offer.unitPrice) }}</strong><small>par unité</small></div>
+                      </div>
+                      <button class="ph-button ph-secondary" type="button" [attr.aria-label]="(offer.catalogOfferId ? 'Réserver l’offre de ' : 'Choisir l’offre de ') + offer.supplier" (click)="chooseOffer(request, offer)">{{ offer.catalogOfferId ? 'Réserver cette offre' : 'Choisir cette offre' }} <span aria-hidden="true">→</span></button>
+                    </article>
+                  }
+                </div>
+              </div>
+            } @else {
+              <div class="ph-detail-body">
+                <h3>En attente de propositions</h3>
+                <p class="ph-subtle">Votre demande est ouverte. Les offres fournisseurs apparaîtront ici.</p>
+                <button class="ph-button ph-secondary" type="button" (click)="simulateOffers(request)">Simuler des propositions</button>
+              </div>
+            }
+          } @else {
+            <div class="ph-panel-head"><h2 id="ph-detail-title">Aucun résultat</h2><p>{{ section.empty }}</p></div>
+          }
+        </section>
+      </div>
+    }
+  }
+</main>
+
+<dialog #newRequest class="ph-modal" aria-labelledby="ph-new-title">
+  <div class="dialog-head">
+    <div><h2 id="ph-new-title">Nouvelle demande urgente</h2><p>Indiquez le médicament et la quantité dont vous avez besoin.</p></div>
+    <button type="button" class="close" aria-label="Fermer" (click)="newRequest.close()">×</button>
+  </div>
+  <form #form (submit)="create($event, form, newRequest)">
+    <label>Médicament
+      <select name="medicine" required autofocus>
+        <option value="">Choisir un médicament</option>
+        @for (medicine of medicines; track medicine) { <option [value]="medicine">{{ medicine }}</option> }
+      </select>
+    </label>
+    <label>Quantité en unités <input name="quantity" type="number" min="1" step="1" required placeholder="120"></label>
+    <div class="dialog-actions">
+      <button type="button" class="ph-button ph-secondary" (click)="newRequest.close()">Annuler</button>
+      <button type="submit" class="ph-button ph-primary">Envoyer la demande</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog #orderEditor class="ph-modal" aria-labelledby="order-editor-title">
+  <div class="dialog-head">
+    <div><h2 id="order-editor-title">Nouvelle commande</h2><p>Choisissez les articles et les quantités à réserver.</p></div>
+    <button type="button" class="close" aria-label="Fermer" (click)="orderEditor.close()">×</button>
+  </div>
+  <form #orderForm (submit)="createOrder($event, orderForm, orderEditor)">
+    @for (line of orderDraft(); track line; let index = $index) {
+      <fieldset class="flow-fields">
+        <legend>Article {{ index + 1 }}</legend>
+        <label>Offre
+          <select [name]="'offer-' + line" required>
+            <option value="">Choisir une offre</option>
+            @for (offer of orderOffers(); track offer.id) {
+              <option [value]="offer.id">{{ offer.medicine }} · {{ price(offer.unitPrice) }} · {{ offer.quantity }} disponibles</option>
+            }
+          </select>
+        </label>
+        <label>Quantité <input [name]="'quantity-' + line" type="number" min="1" step="1" value="1" required></label>
+        @if (orderDraft().length > 1) {
+          <button class="ph-button ph-secondary" type="button" (click)="removeOrderLine(line)">Retirer l’article</button>
+        }
+      </fieldset>
+    }
+    <button type="button" class="ph-button ph-secondary" (click)="addOrderLine()">Ajouter un article</button>
+    @if (orderError()) { <p class="ph-claim-error" role="alert">{{ orderError() }}</p> }
+    <div class="dialog-actions">
+      <button type="button" class="ph-button ph-secondary" (click)="orderEditor.close()">Annuler</button>
+      <button type="submit" class="ph-button ph-primary">Confirmer la commande</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog #receiptEditor class="ph-modal" aria-labelledby="receipt-title" (close)="receiptDraft.set(undefined)">
+  @if (receiptDraft(); as request) {
+    <div class="dialog-head">
+      <div><h2 id="receipt-title">Confirmer la réception</h2><p>CMD-{{ request.delivery?.id }} · Indiquez les quantités réellement reçues.</p></div>
+      <button type="button" class="close" aria-label="Fermer" (click)="receiptEditor.close()">×</button>
+    </div>
+    <form #receiptForm (submit)="confirmReceipt($event, receiptForm, receiptEditor)">
+      @for (line of lines(request); track $index) {
+        <label>{{ line.medicine }} <span class="ph-subtle">Quantité prévue · {{ line.quantity }}</span>
+          <input [name]="'received-' + $index" type="number" min="0" step="1" [value]="line.quantity" required>
+        </label>
+      }
+      @if (receiptError()) { <p class="ph-claim-error" role="alert">{{ receiptError() }}</p> }
+      <div class="dialog-actions">
+        <button type="button" class="ph-button ph-secondary" (click)="receiptEditor.close()">Annuler</button>
+        <button type="submit" class="ph-button ph-primary">Enregistrer la réception</button>
+      </div>
+    </form>
+  }
+</dialog>
+
+<dialog #reportDialog class="ph-modal" aria-labelledby="report-claim-title" (close)="claimDraft.set(undefined)">
+  @if (claimDraft(); as request) {
+    <div class="dialog-head">
+      <div><h2 id="report-claim-title">Signaler un problème</h2><p>{{ request.medicine }}</p></div>
+      <button type="button" class="close" aria-label="Fermer" (click)="reportDialog.close()">×</button>
+    </div>
+    <form #reportForm (submit)="submitClaim($event, reportForm, reportDialog)">
+      <label>Commande <input name="order" [value]="'CMD-' + request.delivery?.id" readonly></label>
+      <fieldset class="flow-fields">
+        <legend>Articles concernés</legend>
+        <p class="ph-subtle">Laissez 0 pour les articles sans problème.</p>
+        @for (line of lines(request); track $index) {
+          <label>{{ line.medicine }} <span class="ph-subtle">{{ line.quantity }} commandées · {{ line.received ?? line.quantity }} reçues</span>
+            <input [name]="'affected-' + $index" type="number" min="0" [max]="claimLimit(line)" step="1" value="0" required>
+          </label>
+        }
+      </fieldset>
+      <label>Motif
+        <select name="reason" required>
+          <option value="">Choisir un motif</option>
+          @for (reason of reasons; track reason.key) { <option [value]="reason.key">{{ reason.label }}</option> }
+        </select>
+      </label>
+      <label>Description du problème <textarea name="details" rows="4" maxlength="400" required placeholder="Indiquez ce qui manque ou ce qui est endommagé."></textarea></label>
+      @if (claimError()) { <p class="ph-claim-error" role="alert">{{ claimError() }}</p> }
+      <div class="dialog-actions">
+        <button type="button" class="ph-button ph-secondary" (click)="reportDialog.close()">Annuler</button>
+        <button type="submit" class="ph-button ph-primary">Envoyer la réclamation</button>
+      </div>
+    </form>
+  }
+</dialog>

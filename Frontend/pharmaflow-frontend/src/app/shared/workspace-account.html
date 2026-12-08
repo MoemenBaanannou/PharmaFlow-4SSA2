@@ -1,0 +1,23 @@
+<details #menu class="account">
+  <summary><span aria-hidden="true">◎</span> Compte</summary>
+  <div class="account-options">
+    @if (logoutError()) { <p role="alert">{{ logoutError() }}</p> }
+    @if (role() === 'admin' && adminUsername(); as username) {
+      <div class="identity"><strong>{{ username }}</strong><small>Administrateur</small></div>
+      <a [routerLink]="profilePath()" (click)="menu.open = false">Mon profil</a>
+      <button type="button" (click)="logout(menu)">Se déconnecter</button>
+    } @else if (profile(); as user) {
+      <div class="identity">
+        <strong>{{ user.name }}</strong><small>{{ user.email }}</small>
+        @if (user.pharmacyId && role() === 'pharmacist') { <small>{{ pharmacyName(user.pharmacyId) }}</small> }
+      </div>
+      <a [routerLink]="profilePath()" (click)="menu.open = false">Mon profil</a>
+      <button type="button" (click)="logout(menu)">Se déconnecter</button>
+    } @else {
+      <a [routerLink]="loginPath()" (click)="menu.open = false">Se connecter</a>
+      @if (role() !== 'admin') {
+        <a [routerLink]="registerPath()" (click)="menu.open = false">{{ staffRole() ? 'Demander un accès' : 'Créer un compte' }}</a>
+      }
+    }
+  </div>
+</details>

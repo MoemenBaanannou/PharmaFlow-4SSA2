@@ -1,0 +1,13 @@
+:host { display: inline-block; flex: 0 0 auto; }
+.account { position: relative; }
+summary { list-style: none; white-space: nowrap; cursor: pointer; padding: 8px 9px; border: 1px solid #dddfe0; border-radius: 8px; background: #fff; color: #344748; font-size: 12px; font-weight: 730; }
+summary::-webkit-details-marker { display: none; }
+summary:hover { background: #eef3f0; }
+.account-options { position: absolute; z-index: 5; inset-inline-end: 0; top: calc(100% + 6px); min-width: 168px; max-width: min(250px, calc(100vw - 25px)); padding: 5px; border: 1px solid #dde3dd; border-radius: 9px; background: #fff; color: #263a33; box-shadow: 0 7px 18px #25382c1e; }
+.account-options a, .account-options button { display: block; width: 100%; padding: 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; text-align: left; text-decoration: none; font-size: 12px; font-weight: 650; cursor: pointer; }
+.account-options a:hover, .account-options button:hover { background: #edf4ee; }
+.identity { display: grid; gap: 3px; padding: 8px; border-bottom: 1px solid #e7ece7; font-size: 12px; overflow-wrap: anywhere; }
+.identity small { color: #51655a; }
+@media (max-width: 430px) {
+  summary { padding: 6px; font-size: 10px; }
+}

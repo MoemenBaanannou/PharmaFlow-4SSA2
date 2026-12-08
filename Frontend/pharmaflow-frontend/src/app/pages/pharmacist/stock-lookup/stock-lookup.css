@@ -1,0 +1,12 @@
+:host { display: block; }
+.stock-search { display: grid; gap: 5px; margin: 0 16px 10px; color: var(--ph-muted); font-size: 12px; font-weight: 650; }
+.stock-search input { min-width: 0; padding: 7px 9px; border: 1px solid var(--ph-line); border-radius: 7px; background: #fff; color: var(--ph-ink); }
+.ph-red { color: #8f3542; background: #fae8eb; }
+.stock-facts { margin: 0 0 14px; }
+.stock-lots { display: grid; gap: 7px; margin: 8px 0 0; padding: 0; list-style: none; }
+.stock-lots li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; align-items: flex-start; padding: 9px; border: 1px solid #e0e9dd; border-radius: 8px; background: #fbfdf9; font-size: 12px; }
+.stock-lots small { display: block; margin-top: 3px; color: var(--ph-muted); }
+.lot-expiry { display: grid; justify-items: end; gap: 3px; text-align: right; }
+.stock-lots + .ph-button { margin-top: 13px; }
+.lot-actions { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: 5px; }
+.lot-actions .ph-button { min-height: 27px; padding: 4px 8px; }

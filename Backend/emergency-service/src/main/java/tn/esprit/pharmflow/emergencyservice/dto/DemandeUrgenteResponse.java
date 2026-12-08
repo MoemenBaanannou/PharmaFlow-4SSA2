@@ -10,5 +10,7 @@ public record DemandeUrgenteResponse(
         Long pharmacienUserId,
         Integer quantite,
         StatutDemandeUrgente statut,
-        Instant dateCreation) {
+        Instant dateCreation,
+        Long commandeId,
+        Long propositionRetenueId) {
 }

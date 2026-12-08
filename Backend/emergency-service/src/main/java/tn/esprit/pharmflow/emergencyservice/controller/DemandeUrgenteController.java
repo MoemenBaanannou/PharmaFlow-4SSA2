@@ -15,12 +15,16 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import tn.esprit.pharmflow.emergencyservice.dto.CreateDemandeUrgenteRequest;
 import tn.esprit.pharmflow.emergencyservice.dto.DemandeUrgenteResponse;
+import tn.esprit.pharmflow.emergencyservice.dto.OffreDisponibleResponse;
+import tn.esprit.pharmflow.emergencyservice.dto.PropositionFournisseurResponse;
 import tn.esprit.pharmflow.emergencyservice.dto.UpdateDemandeUrgenteRequest;
 import tn.esprit.pharmflow.emergencyservice.service.DemandeUrgenteService;
+import tn.esprit.pharmflow.emergencyservice.service.PropositionFournisseurService;
 
 @RestController
 @RequestMapping("/api/emergencies")
@@ -28,8 +32,11 @@ public class DemandeUrgenteController {
 
     private final DemandeUrgenteService service;
 
-    public DemandeUrgenteController(DemandeUrgenteService service) {
+    private final PropositionFournisseurService proposals;
+
+    public DemandeUrgenteController(DemandeUrgenteService service, PropositionFournisseurService proposals) {
         this.service = service;
+        this.proposals = proposals;
     }
 
     @Operation(summary = "Create an emergency request")
@@ -44,8 +51,14 @@ public class DemandeUrgenteController {
 
     @Operation(summary = "List emergency requests")
     @GetMapping
-    public List<DemandeUrgenteResponse> findAll() {
-        return service.findAll();
+    public List<DemandeUrgenteResponse> findAll(@RequestParam(name = "pharmacienUserId", required = false) Long pharmacistId) {
+        return service.findAll(pharmacistId);
+    }
+
+    @Operation(summary = "List proposals submitted by a supplier")
+    @GetMapping("/proposals")
+    public List<PropositionFournisseurResponse> findSupplierProposals(@RequestParam("fournisseurUserId") Long supplierId) {
+        return proposals.findBySupplier(supplierId);
     }
 
     @Operation(summary = "Get an emergency request by ID")
@@ -54,6 +67,16 @@ public class DemandeUrgenteController {
     @GetMapping("/{id}")
     public ResponseEntity<DemandeUrgenteResponse> findById(@PathVariable("id") Long id) {
         return ResponseEntity.of(service.findById(id));
+    }
+
+    @Operation(summary = "Look up available supplier offers for an emergency request")
+    @ApiResponse(responseCode = "200", description = "Available supplier offers")
+    @ApiResponse(responseCode = "404", description = "Emergency request not found", content = @Content)
+    @ApiResponse(responseCode = "502", description = "Supplier response was unsuccessful or invalid", content = @Content)
+    @ApiResponse(responseCode = "503", description = "Supplier service unavailable", content = @Content)
+    @GetMapping("/{id}/offers")
+    public List<OffreDisponibleResponse> findAvailableOffers(@PathVariable("id") Long id) {
+        return service.findAvailableOffers(id);
     }
 
     @Operation(summary = "Update the medication and quantity of an open emergency request")

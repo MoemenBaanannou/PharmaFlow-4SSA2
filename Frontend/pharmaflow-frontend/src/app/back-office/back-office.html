@@ -1,0 +1,36 @@
+<div class="shell">
+  <aside class="sidebar">
+    <a class="brand" routerLink="/" aria-label="PharmFlow, accueil">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>Pharm<span class="brand-light">Flow</span><small>BACK OFFICE</small></span>
+    </a>
+
+    <nav aria-label="Espaces de travail">
+      <div class="nav-label">ESPACES DE TRAVAIL</div>
+      @for (page of pages; track page.path) {
+        <a class="nav-item" [routerLink]="['/', page.path]" routerLinkActive="current"
+           [routerLinkActiveOptions]="{ paths: 'exact', queryParams: 'ignored', matrixParams: 'ignored', fragment: 'ignored' }"
+           ariaCurrentWhenActive="page">
+          <span aria-hidden="true">{{ page.icon }}</span> {{ page.label }}
+        </a>
+      }
+    </nav>
+
+    <div class="sidebar-footer">
+      <span class="avatar" aria-hidden="true">PF</span>
+      <span><strong>PharmFlow</strong><small>Administration</small></span>
+    </div>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar back-office-topbar">
+      <div class="breadcrumb"><span>PharmFlow</span><span class="separator" aria-hidden="true">/</span><strong>{{ activePage() }}</strong></div>
+      <div class="topbar-account">
+        <a class="prototype" routerLink="/pharmacie"><i></i> Espace pharmacien <span aria-hidden="true">↗</span></a>
+        <a class="prototype" routerLink="/logistique">Espace logistique <span aria-hidden="true">↗</span></a>
+        <app-workspace-account role="admin" />
+      </div>
+    </header>
+    <router-outlet />
+  </div>
+</div>

@@ -1,0 +1,157 @@
+@let page = workspace();
+
+<main class="main service-workspace">
+  <div class="page-heading">
+    <div><h1>{{ page.heading }}</h1><p>{{ page.description }}</p></div>
+    @if (page.addLabel) {
+      <button type="button" class="button primary" (click)="addRecord.showModal()"><span class="plus" aria-hidden="true">+</span> {{ page.addLabel }}</button>
+    }
+  </div>
+
+  <section class="hero service-hero" [class]="'hero service-hero theme-' + page.statuses[0].tone" aria-labelledby="service-focus">
+    <div class="hero-copy">
+      <h2 id="service-focus">{{ page.focus }}</h2>
+      <p>{{ page.focusDescription }}</p>
+      <button type="button" class="hero-link" (click)="selectPriority(list)">Afficher la liste <span aria-hidden="true">↗</span></button>
+    </div>
+    <div class="hero-art" aria-hidden="true"><i class="ring ring-outer"></i><i class="ring ring-inner"></i><span class="service-emblem">{{ page.icon }}</span><i class="spark spark-top"></i><i class="spark spark-bottom"></i></div>
+  </section>
+
+  <section class="stats" aria-label="Résumé">
+    @for (status of page.statuses; track status.label; let index = $index) {
+      <article class="metric">
+        <div class="metric-head"><span [class]="'icon-badge ' + status.tone" aria-hidden="true">{{ statusIcons[status.tone] }}</span><span>{{ status.plural }}</span></div>
+        <div class="metric-value"><strong>{{ counts()[index] }}</strong></div>
+      </article>
+    }
+  </section>
+
+  <div class="dashboard">
+    <section #list class="panel requests" aria-labelledby="records-title">
+      <div class="panel-head">
+        <h2 id="records-title">{{ page.listTitle }}</h2>
+        <label class="search"><span aria-hidden="true"></span><input #searchBox type="search" placeholder="Rechercher…" aria-label="Rechercher dans la liste" [value]="search()" (input)="search.set(searchBox.value)"></label>
+      </div>
+      <div class="filters" aria-label="Filtrer par statut">
+        <button type="button" [class.active]="statusFilter() === null" [attr.aria-pressed]="statusFilter() === null" (click)="statusFilter.set(null)">Tous les statuts</button>
+        @for (status of page.statuses; track status.label; let index = $index) {
+          <button type="button" [class.active]="statusFilter() === index" [attr.aria-pressed]="statusFilter() === index" (click)="statusFilter.set(index)">{{ status.label }}</button>
+        }
+      </div>
+      <div class="table-scroll" tabindex="0" [attr.aria-label]="page.listTitle">
+        <table>
+          <thead><tr><th scope="col">{{ page.columns[0] }}</th><th scope="col">{{ page.columns[2] }}</th><th scope="col">Statut</th><th scope="col">Date</th><th scope="col"><span class="sr-only">Détails</span></th></tr></thead>
+          <tbody>
+            @for (record of visible(); track record.id) {
+              <tr>
+                <td>
+                  <div class="medicine">
+                    <span class="record-icon" aria-hidden="true">{{ page.icon }}</span>
+                    <div><strong>{{ record.title }}</strong><small>{{ record.id }} · {{ record.context }}</small></div>
+                  </div>
+                </td>
+                <td class="quantity record-value">{{ record.value }}</td>
+                <td><span [class]="'status ' + page.statuses[record.status].tone"><i></i>{{ page.statuses[record.status].label }}</span></td>
+                <td class="date">{{ record.date }}</td>
+                <td><button type="button" class="detail-button" [attr.aria-label]="'Voir ' + record.id" (click)="showDetails(record.id, details)">›</button></td>
+              </tr>
+            } @empty {
+              <tr><td colspan="5" class="empty">Aucun résultat pour cette recherche.</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <footer class="table-footer" aria-live="polite">{{ visible().length }} / {{ records().length }} résultats</footer>
+    </section>
+
+    <aside class="panel activity" aria-label="Autres actions">
+      <div class="panel-head"><h2>À consulter</h2><span class="activity-clock" aria-hidden="true">↗</span></div>
+      <div class="related-workspace"><a [routerLink]="['/', page.related.path]">{{ page.related.label }} <span aria-hidden="true">›</span></a></div>
+
+      <div class="panel-head"><h2>Dossiers récents</h2><span class="activity-clock" aria-hidden="true">◷</span></div>
+      <ol class="timeline">
+        @for (record of records().slice(0, 3); track record.id) {
+          <li>
+            <span [class]="'icon-badge ' + page.statuses[record.status].tone" aria-hidden="true">{{ page.icon }}</span>
+            <div><button type="button" class="text-button" (click)="showDetails(record.id, details)">{{ record.title }}</button><p>{{ record.context }}</p><small>{{ record.id }} · {{ record.date }}</small></div>
+          </li>
+        }
+      </ol>
+    </aside>
+  </div>
+</main>
+
+<dialog #details aria-labelledby="record-detail-title">
+  @if (selected(); as record) {
+    @switch (detailMode()) {
+      @case ('edit') {
+        <div class="dialog-head">
+          <div><h2 id="record-detail-title">{{ page.editLabel ?? 'Modifier la fiche' }}</h2><p>{{ record.id }}</p></div>
+          <button type="button" class="close" aria-label="Fermer" (click)="details.close()">×</button>
+        </div>
+        <ng-container *ngTemplateOutlet="recordForm; context: { record, dialog: details }" />
+      }
+      @case ('delete') {
+        <div class="dialog-head"><h2 id="record-detail-title">Supprimer la fiche ?</h2></div>
+        <p class="record-note">« {{ record.title }} » ({{ record.id }}) sera retirée de la liste.</p>
+        <div class="dialog-actions record-actions">
+          <button type="button" class="button secondary" (click)="detailMode.set('view')">Annuler</button>
+          <button type="button" class="button danger" (click)="remove(record.id, details)">Confirmer la suppression</button>
+        </div>
+      }
+      @default {
+        <div class="dialog-head"><div><h2 id="record-detail-title">{{ record.title }}</h2><p>{{ record.id }}</p></div><button type="button" class="close" aria-label="Fermer" (click)="details.close()">×</button></div>
+        <dl class="request-fields">
+          <div><dt>{{ page.columns[1] }}</dt><dd>{{ record.context }}</dd></div>
+          <div><dt>{{ page.columns[2] }}</dt><dd>{{ record.value }}</dd></div>
+          <div><dt>Statut</dt><dd><span [class]="'status ' + page.statuses[record.status].tone"><i></i>{{ page.statuses[record.status].label }}</span></dd></div>
+          <div><dt>Date</dt><dd>{{ record.date }}</dd></div>
+        </dl>
+        @if (record.note) { <p class="record-note">{{ record.note }}</p> }
+        <div class="dialog-actions record-actions">
+          <button type="button" class="button danger-outline" (click)="detailMode.set('delete')">Supprimer</button>
+          <button type="button" class="button secondary" (click)="detailMode.set('edit')">{{ page.editLabel ?? 'Modifier' }}</button>
+          @if (page.recordAction?.fromStatus === record.status) {
+            <button type="button" class="button primary" (click)="applyRecordAction(record.id)">{{ page.recordAction?.label }}</button>
+          }
+        </div>
+      }
+    }
+  }
+</dialog>
+
+<dialog #addRecord aria-labelledby="add-title">
+  @if (page.addLabel) {
+    <div class="dialog-head"><div><h2 id="add-title">{{ page.addLabel }}</h2><p>Ajoutez une entrée de démonstration.</p></div><button type="button" class="close" aria-label="Fermer" (click)="addRecord.close()">×</button></div>
+    <ng-container *ngTemplateOutlet="recordForm; context: { dialog: addRecord }" />
+  }
+</dialog>
+
+<ng-template #recordForm let-record="record" let-dialog="dialog">
+  <form #form (submit)="save($event, form, dialog, record)">
+    <label>{{ page.columns[0] }} <input name="title" required maxlength="80" pattern=".*\S.*" [value]="record?.title ?? ''"></label>
+    <label>{{ page.columns[1] }} <input name="context" required maxlength="80" pattern=".*\S.*" [value]="record?.context ?? ''"></label>
+    <label>{{ page.columns[2] }}
+      @if (page.valueOptions; as options) {
+        <select name="value" required>
+          <option value="">Choisir un rôle</option>
+          @for (value of options; track value) { <option [value]="value" [selected]="value === record?.value">{{ value }}</option> }
+        </select>
+      } @else {
+        <input name="value" required maxlength="40" pattern=".*\S.*" [value]="record?.value ?? ''">
+      }
+    </label>
+    <label>{{ page.statusLabel ?? 'Statut' }}
+      <select name="status" required>
+        @for (status of page.statuses; track status.label; let index = $index) {
+          <option [value]="index" [selected]="index === (record?.status ?? 0)">{{ status.label }}</option>
+        }
+      </select>
+    </label>
+    <label>Note <textarea name="note" maxlength="180" rows="2" [value]="record?.note ?? ''"></textarea></label>
+    <div class="dialog-actions">
+      <button class="button secondary" type="button" (click)="record ? detailMode.set('view') : dialog.close()">Annuler</button>
+      <button class="button primary" type="submit">{{ record ? 'Enregistrer' : 'Ajouter' }}</button>
+    </div>
+  </form>
+</ng-template>

@@ -1,0 +1,23 @@
+{
+  "/api/users": {
+    "target": "http://127.0.0.1:8080"
+  },
+  "/api/users/**": {
+    "target": "http://127.0.0.1:8080"
+  },
+  "/api/emergencies": {
+    "target": "http://127.0.0.1:8080"
+  },
+  "/api/emergencies/**": {
+    "target": "http://127.0.0.1:8080"
+  },
+  "/api/suppliers/emergencies/**": {
+    "target": "http://127.0.0.1:8080"
+  },
+  "/api/suppliers/offers": {
+    "target": "http://127.0.0.1:8080"
+  },
+  "/api/suppliers/offers/**": {
+    "target": "http://127.0.0.1:8080"
+  }
+}

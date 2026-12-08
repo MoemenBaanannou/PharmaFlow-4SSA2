@@ -35,6 +35,7 @@ import static org.mockito.Mockito.verify;
 @SpringBootTest(properties = {
         "eureka.client.enabled=false",
         "emergency.messaging.publish-enabled=false",
+        "spring.rabbitmq.listener.simple.auto-startup=false",
         "spring.datasource.url=jdbc:h2:mem:emergency-outbox",
         "spring.datasource.username=sa",
         "spring.datasource.password=",

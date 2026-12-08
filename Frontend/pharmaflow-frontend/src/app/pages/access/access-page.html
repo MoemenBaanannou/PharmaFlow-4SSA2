@@ -1,0 +1,68 @@
+<div [class]="'access-screen theme-' + role">
+  <header class="access-bar">
+    <a [routerLink]="role === 'admin' ? '/' : workspace.home" class="access-brand" aria-label="PharmFlow, retour à l’espace"><span aria-hidden="true">+</span>PharmFlow</a>
+    <nav aria-label="Choisir un espace">
+      @for (link of links; track link.role) {
+        <a [routerLink]="link.url" [attr.aria-current]="link.role === role ? 'page' : null">{{ link.label }}</a>
+      }
+    </nav>
+  </header>
+
+  <main class="access-main">
+    <aside class="access-intro">
+      <div class="access-intro-copy">
+        <span class="access-role">{{ workspace.label }}</span>
+        <h2>{{ workspace.heading }}</h2>
+        <p>{{ workspace.description }}</p>
+      </div>
+      <div class="access-art" aria-hidden="true"><i></i><i></i><b>{{ workspace.icon }}</b><span>+</span></div>
+    </aside>
+
+    <section class="access-panel" aria-labelledby="access-title">
+      <a class="access-back" [routerLink]="role === 'admin' ? '/' : workspace.home"><span aria-hidden="true">←</span> {{ role === 'admin' ? 'Retour à l’accueil' : 'Retour à l’espace de démonstration' }}</a>
+
+      @if (requested()) {
+        <h1 id="access-title">Demande enregistrée</h1>
+        <p>Vous pourrez vous connecter après activation de votre compte par un administrateur.</p>
+        <a class="access-action access-submit" [routerLink]="alternate">Retour à la connexion</a>
+      } @else {
+        <h1 id="access-title">{{ heading }}</h1>
+        <form #form (submit)="submit($event, form)">
+          @if (mode === 'register') {
+            <label>Nom complet <input name="name" type="text" autocomplete="name" required maxlength="100"></label>
+            @if (role === 'pharmacist') {
+              <div class="access-field">
+                <label for="access-pharmacy">Pharmacie</label>
+                <select id="access-pharmacy" name="pharmacy" required>
+                  <option value="">Choisir une pharmacie</option>
+                  @for (pharmacy of pharmacies; track pharmacy.id) { <option [value]="pharmacy.id">{{ pharmacy.name }}</option> }
+                </select>
+              </div>
+            }
+          }
+          @if (role === 'admin') {
+            <label>Identifiant administrateur <input name="login" autocomplete="username" required pattern="[^:]+"></label>
+          } @else {
+            <label>Adresse e-mail <input name="login" type="email" autocomplete="username" required maxlength="254"></label>
+          }
+          <label>Mot de passe
+            <input name="password" type="password" [attr.autocomplete]="mode === 'login' ? 'current-password' : 'new-password'"
+              [attr.minlength]="mode === 'register' ? 8 : null" maxlength="128" required>
+          </label>
+          @if (mode === 'register') {
+            <label>Confirmer le mot de passe <input name="confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+          }
+          @if (error()) { <p class="access-error" role="alert">{{ error() }}</p> }
+          <button class="access-action access-submit" type="submit" [disabled]="pending()">
+            {{ pending() ? 'Veuillez patienter…' : mode === 'login' ? 'Se connecter' : role === 'logistics' ? 'Envoyer la demande' : 'Créer mon compte' }}
+          </button>
+        </form>
+        @if (role !== 'admin') {
+          <div class="access-alternate">
+            <a [routerLink]="alternate">{{ mode === 'register' ? 'Se connecter' : role === 'logistics' ? 'Demander un accès' : 'Créer un compte' }}</a>
+          </div>
+        }
+      }
+    </section>
+  </main>
+</div>

@@ -1,0 +1,71 @@
+<div class="sp-actions">
+  <button class="ph-button ph-primary" type="button" (click)="open(dialog, { kind: 'save' })">Nouvelle offre</button>
+  <button class="ph-button ph-secondary" type="button" (click)="catalog.reload()" [disabled]="pending()">Actualiser le catalogue</button>
+</div>
+
+@if (draft(); as request) {
+  <p class="ph-subtle">Médicament #{{ request.medicamentId }} · {{ request.quantite }} unités demandées</p>
+}
+@if (feedback()) { <p class="ph-subtle" role="status">{{ feedback() }}</p> }
+@if (error() && !dialog.open) { <p role="alert">{{ error() }}</p> }
+@if (catalog.error()) {
+  <p role="alert">Impossible de charger le catalogue. Vérifiez le service Fournisseurs, puis actualisez.</p>
+} @else if (catalog.isLoading() && !catalog.hasValue()) {
+  <p role="status">Chargement du catalogue…</p>
+} @else {
+  <div class="ph-grid">
+    <section class="ph-panel" aria-labelledby="live-offers-title">
+      <div class="ph-panel-head"><h2 id="live-offers-title">Mes offres</h2><p>Sélectionnez une offre pour afficher ses détails.</p></div>
+      <ul class="ph-requests">
+        @for (offer of catalog.value() ?? []; track offer.offreId) {
+          <li>
+            <button type="button" class="ph-request" [attr.aria-pressed]="selected()?.offreId === offer.offreId" (click)="selectedId.set(offer.offreId)">
+              <span class="ph-med-icon" aria-hidden="true"><i></i></span>
+              <span class="ph-request-text"><strong>Médicament #{{ offer.medicamentId }}</strong><small>OFF-{{ offer.offreId }} · {{ offer.quantiteDisponible }} unités</small></span>
+              <span [class]="offer.active ? 'ph-status ph-green' : 'ph-status ph-gold'">{{ offer.active ? 'Active' : 'En pause' }}</span>
+              <span class="ph-chevron" aria-hidden="true">›</span>
+            </button>
+          </li>
+        } @empty { <li class="ph-empty">Aucune offre enregistrée.</li> }
+      </ul>
+    </section>
+    @if (selected(); as offer) {
+      <section class="ph-panel ph-detail" aria-labelledby="live-offer-title">
+        <div class="ph-panel-head"><span class="ph-reference">OFF-{{ offer.offreId }}</span><h2 id="live-offer-title">Médicament #{{ offer.medicamentId }}</h2></div>
+        <div class="ph-detail-body">
+          <dl class="ph-facts">
+            <div><dt>Quantité disponible</dt><dd>{{ offer.quantiteDisponible }} unités</dd></div>
+            <div><dt>Prix unitaire</dt><dd>{{ offer.prixUnitaire | number:'1.3-4' }} TND</dd></div>
+            <div><dt>Statut</dt><dd>{{ offer.active ? 'Active' : 'En pause' }}</dd></div>
+          </dl>
+          <div class="sp-actions">
+            <button type="button" class="ph-button ph-primary" [disabled]="pending()" (click)="open(dialog, { kind: 'save', offer })">Modifier l’offre</button>
+            <button type="button" class="ph-button ph-secondary" [disabled]="pending()" (click)="toggle(offer)">{{ offer.active ? 'Mettre en pause' : 'Réactiver l’offre' }}</button>
+            <button type="button" class="ph-button ph-secondary" [disabled]="pending()" (click)="open(dialog, { kind: 'delete', offer })">Supprimer l’offre</button>
+          </div>
+        </div>
+      </section>
+    }
+  </div>
+}
+
+<dialog #dialog class="ph-modal" aria-labelledby="live-offer-editor-title" (cancel)="pending() && $event.preventDefault()">
+  @if (editor(); as current) {
+    <form #form (submit)="save($event, form, dialog)">
+      @if (current.kind === 'delete') {
+        <h2 id="live-offer-editor-title">Supprimer OFF-{{ current.offer.offreId }} ?</h2>
+        <p class="ph-subtle">Cette offre ne sera plus disponible pour les demandes urgentes.</p>
+      } @else {
+        <h2 id="live-offer-editor-title">{{ current.offer ? 'Modifier l’offre' : 'Nouvelle offre' }}</h2>
+        <label>Identifiant du médicament <input name="medicine" type="number" min="1" step="1" max="9007199254740991" required [readOnly]="!!current.offer" [value]="current.offer?.medicamentId ?? draft()?.medicamentId ?? ''"></label>
+        <label>Quantité disponible <input name="quantity" type="number" min="0" step="1" max="2147483647" required [value]="current.offer?.quantiteDisponible ?? draft()?.quantite ?? ''"></label>
+        <label>Prix unitaire en TND <input name="price" type="number" min="0.0001" step="0.0001" required [value]="current.offer?.prixUnitaire ?? ''"></label>
+      }
+      @if (error()) { <p role="alert">{{ error() }}</p> }
+      <div class="dialog-actions">
+        <button type="button" class="ph-button ph-secondary" [disabled]="pending()" (click)="dialog.close()">Annuler</button>
+        <button type="submit" class="ph-button ph-primary" [disabled]="pending()">{{ pending() ? 'En cours…' : current.kind === 'delete' ? 'Confirmer la suppression' : 'Enregistrer l’offre' }}</button>
+      </div>
+    </form>
+  }
+</dialog>

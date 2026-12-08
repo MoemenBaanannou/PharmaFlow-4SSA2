@@ -13,6 +13,8 @@ import org.springframework.amqp.core.MessageDeliveryMode;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.amqp.core.TopicExchange;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,12 +28,14 @@ public class UrgenceOuvertePublisher {
     private final UrgenceOuverteOutboxRepository outbox;
     private final RabbitTemplate rabbitTemplate;
     private final ObjectMapper objectMapper;
+    private final TopicExchange eventsExchange;
 
     public UrgenceOuvertePublisher(UrgenceOuverteOutboxRepository outbox, RabbitTemplate rabbitTemplate,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper, @Qualifier("pharmflowEventsExchange") TopicExchange eventsExchange) {
         this.outbox = outbox;
         this.rabbitTemplate = rabbitTemplate;
         this.objectMapper = objectMapper;
+        this.eventsExchange = eventsExchange;
     }
 
     @Scheduled(fixedDelayString = "${emergency.messaging.publish-delay:2000}")
@@ -50,7 +54,7 @@ public class UrgenceOuvertePublisher {
         CorrelationData correlation = new CorrelationData();
 
         try {
-            rabbitTemplate.send(EmergencyRabbitConfiguration.EXCHANGE,
+            rabbitTemplate.send(eventsExchange.getName(),
                     EmergencyRabbitConfiguration.URGENCE_OUVERTE_KEY, message, correlation);
             CorrelationData.Confirm confirm = correlation.getFuture().get(5, TimeUnit.SECONDS);
             if (!confirm.ack() || correlation.getReturned() != null) {

@@ -23,6 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "eureka.client.enabled=false",
         "emergency.messaging.publish-enabled=false",
+        "spring.rabbitmq.listener.simple.auto-startup=false",
         "spring.datasource.url=jdbc:h2:mem:proposal-crud",
         "spring.datasource.username=sa",
         "spring.datasource.password=",
@@ -52,6 +53,18 @@ class PropositionFournisseurCrudTests {
                 .andExpect(jsonPath("$", hasSize(2)))
                 .andExpect(jsonPath("$[0].id").value((int) firstId))
                 .andExpect(jsonPath("$[1].id").value((int) secondId));
+
+        mockMvc.perform(get("/api/emergencies/proposals").param("fournisseurUserId", "43"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + firstId + ")]").isEmpty())
+                .andExpect(jsonPath("$[?(@.id == " + secondId + ")]").isNotEmpty());
+
+        mockMvc.perform(get("/api/emergencies").param("pharmacienUserId", "8"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + requestId + ")]").isNotEmpty());
+        mockMvc.perform(get("/api/emergencies").param("pharmacienUserId", "99999"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
 
         mockMvc.perform(put("/api/emergencies/{id}/proposals/{proposalId}", requestId, firstId)
                         .contentType(MediaType.APPLICATION_JSON)

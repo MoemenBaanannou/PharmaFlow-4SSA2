@@ -1,0 +1,53 @@
+<div [class]="'inbox-screen inbox-' + role">
+  <header class="inbox-header">
+    <div class="inbox-header-inner">
+      <a [routerLink]="workspace.home" class="inbox-brand" aria-label="PharmFlow, retour à l’espace"><span aria-hidden="true">+</span> PharmFlow</a>
+      <div class="workspace-header-actions">
+        @if (role !== 'logistics') {
+          <a class="inbox-return" routerLink="/logistique">Espace logistique <span aria-hidden="true">↗</span></a>
+        }
+        <a [routerLink]="workspace.home" class="inbox-return"><span aria-hidden="true">←</span> {{ workspace.label }}</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="inbox-main">
+    <div class="inbox-title">
+      <div><span>{{ workspace.label }}</span><h1>Notifications</h1><p>{{ deliveryInbox ? 'Retrouvez les affectations et les mises à jour de vos livraisons.' : 'Retrouvez les mises à jour de vos demandes et de vos commandes.' }}</p></div>
+      <span class="inbox-demo">Données de démonstration</span>
+    </div>
+
+    <section class="inbox-panel" aria-labelledby="inbox-list-title">
+      <div class="inbox-toolbar">
+        <div><h2 id="inbox-list-title">Boîte de réception</h2><p aria-live="polite">{{ unread() }} {{ unread() === 1 ? 'notification non lue' : 'notifications non lues' }}</p></div>
+        <button type="button" class="inbox-action inbox-mark-all" [disabled]="unread() === 0" (click)="markRead()">Tout marquer comme lu</button>
+      </div>
+
+      <div class="inbox-filters" role="group" aria-label="Filtrer les notifications">
+        <button type="button" [attr.aria-pressed]="filter() === 'all'" (click)="filter.set('all')">Toutes</button>
+        <button type="button" [attr.aria-pressed]="filter() === 'unread'" (click)="filter.set('unread')">Non lues</button>
+      </div>
+
+      <ul class="inbox-list">
+        @for (entry of visible(); track entry.id) {
+          <li [class.inbox-unread]="!entry.read">
+            <span [class]="'inbox-icon inbox-kind-' + entry.kind" aria-hidden="true">{{ kind[entry.kind].icon }}</span>
+            <article class="inbox-content">
+              <div class="inbox-meta"><span>{{ kind[entry.kind].label }} · {{ reference(entry) }}</span><span>{{ entry.date }}</span></div>
+              <h3>{{ entry.title }} @if (!entry.read) { <span class="inbox-new">Non lue</span> }</h3>
+              <p>{{ entry.message }}</p>
+              <div class="inbox-actions">
+                <a class="inbox-action" [routerLink]="workspace.home" [queryParams]="target(entry)" (click)="markRead(entry.id)">{{ deliveryInbox ? 'Voir la livraison' : 'Ouvrir le dossier' }} <span aria-hidden="true">→</span></a>
+                @if (!entry.read) {
+                  <button type="button" class="inbox-action inbox-mark" (click)="markRead(entry.id)">Marquer comme lue</button>
+                }
+              </div>
+            </article>
+          </li>
+        } @empty {
+          <li class="inbox-empty">{{ filter() === 'unread' ? 'Vous avez lu toutes vos notifications.' : 'Aucune notification pour le moment.' }}</li>
+        }
+      </ul>
+    </section>
+  </main>
+</div>

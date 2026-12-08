@@ -13,6 +13,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import tn.esprit.pharmflow.emergencyservice.entity.DemandeUrgente;
 import tn.esprit.pharmflow.emergencyservice.messaging.UrgenceOuverteOutboxRepository;
@@ -31,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "eureka.client.enabled=false",
         "emergency.messaging.publish-enabled=false",
+        "spring.rabbitmq.listener.simple.auto-startup=false",
         "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"
 })
 @AutoConfigureMockMvc
@@ -38,6 +40,9 @@ class DemandeUrgenteCrudTests {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private PlatformTransactionManager transactionManager;
 
     @MockitoBean
     private DemandeUrgenteRepository repository;

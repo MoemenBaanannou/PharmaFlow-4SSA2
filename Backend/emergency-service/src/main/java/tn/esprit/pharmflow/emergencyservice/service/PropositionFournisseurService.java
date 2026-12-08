@@ -50,6 +50,13 @@ public class PropositionFournisseurService {
     }
 
     @Transactional(readOnly = true)
+    public List<PropositionFournisseurResponse> findBySupplier(Long supplierId) {
+        return propositionRepository.findAllByFournisseurUserIdOrderById(supplierId).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public PropositionFournisseurResponse findById(Long demandeId, Long proposalId) {
         return toResponse(findProposition(demandeId, proposalId));
     }
@@ -85,7 +92,7 @@ public class PropositionFournisseurService {
     }
 
     private void requireOpen(DemandeUrgente demande) {
-        if (demande.getStatut() != StatutDemandeUrgente.OUVERTE) {
+        if (demande.getStatut() != StatutDemandeUrgente.OUVERTE || demande.getPropositionRetenueId() != null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Supplier proposals can only be changed for an open emergency request");
         }

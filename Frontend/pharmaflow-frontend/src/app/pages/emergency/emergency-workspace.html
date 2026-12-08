@@ -1,0 +1,193 @@
+@let ordersView = view() === 'orders';
+<div class="em-toolbar">
+  <div class="em-filters">
+    <label>Rechercher <input type="search" [placeholder]="ordersView ? 'CMD-… ou médicament' : 'URG-… ou médicament'" #searchBox (input)="search.set(searchBox.value)"></label>
+    @if (view() !== 'supplier' && !ordersView) {
+      <label>Statut
+        <select #statusMenu (change)="status.set(statusMenu.value)">
+          <option value="all">Tous les statuts</option>
+          <option value="OUVERTE">Ouvertes</option>
+          <option value="SATISFAITE">Satisfaites</option>
+        </select>
+      </label>
+    }
+  </div>
+  <div class="em-actions">
+    <button type="button" class="em-button" (click)="refresh()">Actualiser</button>
+    @if (canManage()) {
+      <button type="button" class="em-button em-primary" (click)="open(dialog, { kind: 'request' })">Nouvelle demande urgente</button>
+    }
+  </div>
+</div>
+
+@if (feedback()) { <p class="em-message" role="status">{{ feedback() }}</p> }
+@if (requests.error() || history.error()) {
+  <p class="em-message" role="alert">Impossible de charger les urgences. Vérifiez la passerelle et le service Urgences, puis actualisez.</p>
+} @else if ((requests.isLoading() && !requests.hasValue()) || (history.isLoading() && !history.hasValue())) {
+  <p class="em-message" role="status">{{ ordersView ? "Chargement des commandes…" : "Chargement des demandes…" }}</p>
+} @else {
+  <div class="em-grid">
+    <section class="em-panel" aria-labelledby="em-list-title">
+      <div class="em-panel-head">
+        <h2 id="em-list-title">{{ ordersView ? 'Commandes urgentes' : view() === 'submitted' ? 'Historique des propositions' : 'Demandes urgentes' }}</h2>
+        <span>{{ visible().length }} {{ ordersView ? (visible().length === 1 ? 'commande' : 'commandes') : (visible().length === 1 ? 'demande' : 'demandes') }}</span>
+      </div>
+      <ul class="em-list">
+        @for (request of visible(); track request.id) {
+          <li>
+            <button type="button" [attr.aria-pressed]="selected()?.id === request.id" (click)="selectedId.set(request.id)">
+              <span><strong>Médicament #{{ request.medicamentId }}</strong><small>{{ ordersView ? 'CMD-' + request.commandeId : 'URG-' + request.id + ' · ' + request.quantite + ' unités' }}</small></span>
+              <span [class.em-satisfied]="request.statut === 'SATISFAITE'" class="em-state">{{ request.statut === 'SATISFAITE' ? 'Satisfaite' : request.commandeId != null ? 'Commandée' : request.propositionRetenueId != null ? 'Commande en attente' : 'Ouverte' }}</span>
+            </button>
+          </li>
+        } @empty {
+          <li class="em-empty">{{ ordersView ? 'Aucune commande urgente à afficher.' : 'Aucune demande à afficher.' }}</li>
+        }
+      </ul>
+    </section>
+
+    @if (selected(); as request) {
+      <section class="em-panel" aria-labelledby="em-detail-title">
+        <div class="em-panel-head"><h2 id="em-detail-title">{{ ordersView ? 'CMD-' + request.commandeId : 'URG-' + request.id }}</h2><span>Médicament #{{ request.medicamentId }}</span></div>
+        <div class="em-detail">
+          <dl class="em-fields">
+            <div><dt>Quantité demandée</dt><dd>{{ request.quantite }} unités</dd></div>
+            <div><dt>{{ ordersView ? "Demande créée le" : "Créée le" }}</dt><dd>{{ request.dateCreation | date:'dd/MM/yyyy HH:mm' }}</dd></div>
+            @if (!pharmacist()) { <div><dt>Compte pharmacien</dt><dd>#{{ request.pharmacienUserId }}</dd></div> }
+            @if (ordersView) {
+              <div><dt>Demande associée</dt><dd>URG-{{ request.id }}</dd></div>
+            } @else if (request.commandeId != null) {
+              <div><dt>Commande associée</dt><dd>CMD-{{ request.commandeId }}</dd></div>
+            }
+          </dl>
+          @if (!ordersView && pharmacist() && request.commandeId != null) {
+            <div class="em-actions"><button type="button" class="em-button" (click)="orderOpened.emit(request.id)">Voir dans Mes commandes</button></div>
+          }
+          @if (canManage() && isOpen(request)) {
+            <div class="em-actions">
+              <button type="button" class="em-button" (click)="open(dialog, { kind: 'request', request })">Modifier la demande</button>
+              <button type="button" class="em-button em-danger" (click)="open(dialog, { kind: 'deleteRequest', request })">Supprimer la demande</button>
+            </div>
+          }
+
+          @if (view() === 'submitted') {
+            <h3>Mes propositions</h3>
+            <ul class="em-records">
+              @for (proposal of ownProposals(); track proposal.id) {
+                @if (proposal.demandeUrgenteId === request.id) {
+                  <li>
+                    <div><strong>PROP-{{ proposal.id }} · {{ request.commandeId != null && request.propositionRetenueId === proposal.id ? 'Retenue' : 'Soumise' }}</strong><span>{{ proposal.quantiteProposee }} unités · {{ proposal.prixUnitaire | number:'1.3-4' }} TND / unité</span></div>
+                    @if (isOpen(request)) {
+                      <div class="em-actions">
+                        <button type="button" class="em-button" (click)="open(dialog, { kind: 'proposal', proposal })">Modifier</button>
+                        <button type="button" class="em-button em-danger" (click)="open(dialog, { kind: 'deleteProposal', proposal })">Retirer</button>
+                      </div>
+                    }
+                  </li>
+                }
+              }
+            </ul>
+          } @else if (!supplier()) {
+            <h3>{{ ordersView ? 'Proposition retenue' : 'Propositions reçues' }}</h3>
+            @if (received.error()) {
+              <p role="alert">Impossible de charger les propositions.</p>
+            } @else if (received.isLoading() && !received.hasValue()) {
+              <p role="status">Chargement des propositions…</p>
+            } @else {
+              <ul class="em-records">
+                @for (proposal of displayedProposals(); track proposal.id) {
+                  <li>
+                    <div><strong>Fournisseur #{{ proposal.fournisseurUserId }}</strong><span>{{ proposal.quantiteProposee }} unités · {{ proposal.prixUnitaire | number:'1.2-4' }} TND / unité</span></div>
+                    @if (ordersView) {
+                      <strong>Total {{ proposal.quantiteProposee * proposal.prixUnitaire | number:'1.2-4' }} TND</strong>
+                    } @else if (request.commandeId != null && request.propositionRetenueId === proposal.id) {
+                      <span class="em-state em-satisfied">Retenue</span>
+                    } @else if (canAccept(request, proposal)) {
+                      <button type="button" class="em-button em-primary" (click)="open(dialog, { kind: 'accept', proposal })">{{ request.propositionRetenueId === proposal.id ? 'Réessayer la commande' : 'Accepter la proposition' }}</button>
+                    } @else if (isOpen(request) && pharmacist() && proposal.quantiteProposee < request.quantite) {
+                      <span>Quantité insuffisante</span>
+                    }
+                  </li>
+                } @empty {
+                  <li>{{ ordersView ? 'Le détail de la proposition retenue est indisponible.' : 'Aucune proposition reçue.' }}</li>
+                }
+              </ul>
+            }
+          }
+
+          @if (view() === 'supplier' || (!supplier() && isOpen(request))) {
+            <div class="em-offer-head">
+              <h3>Offres compatibles</h3>
+              @if (!supplier()) { <button type="button" class="em-button" (click)="checkOffers(request.id)">Consulter les offres</button> }
+            </div>
+            @if (offers.error()) {
+              <p role="alert">Impossible de consulter les offres. Vérifiez le service Fournisseurs.</p>
+            } @else if (offers.isLoading() && !offers.hasValue()) {
+              <p role="status">Recherche des offres…</p>
+            } @else if (offers.hasValue()) {
+              <ul class="em-records">
+                @for (offer of compatibleOffers(); track offer.offreId) {
+                  <li>
+                    <div><strong>OFF-{{ offer.offreId }} · Fournisseur #{{ offer.fournisseurUserId }}</strong><span>{{ offer.quantiteDisponible }} unités disponibles · {{ offer.prixUnitaire | number:'1.3-4' }} TND / unité</span></div>
+                    @if (supplier()) { <button type="button" class="em-button em-primary" (click)="open(dialog, { kind: 'send', request, offer })">Envoyer une proposition</button> }
+                  </li>
+                } @empty {
+                  <li>
+                    {{ supplier() ? 'Aucune offre de votre catalogue ne couvre cette demande.' : 'Aucune offre disponible pour cette quantité.' }}
+                    @if (supplier()) { <button type="button" class="em-button" (click)="offerRequested.emit(request)">Ajouter une offre pour ce médicament</button> }
+                  </li>
+                }
+              </ul>
+            }
+          }
+        </div>
+      </section>
+    }
+  </div>
+}
+
+<dialog #dialog class="em-dialog" aria-labelledby="em-dialog-title" (cancel)="pending() && $event.preventDefault()">
+  @if (editor(); as state) {
+    <form #form (submit)="save($event, form, dialog)">
+      @switch (state.kind) {
+        @case ('request') {
+          <h2 id="em-dialog-title">{{ state.request ? 'Modifier la demande' : 'Nouvelle demande urgente' }}</h2>
+          @if (!state.request && requestedMedicine()) { <p>{{ requestedMedicine() }}</p> }
+          <label>Identifiant du médicament <input name="medicine" type="number" min="1" step="1" max="9007199254740991" required [value]="state.request?.medicamentId ?? ''"></label>
+          @if (!state.request && view() === 'admin') {
+            <label>Identifiant du pharmacien <input name="pharmacist" type="number" min="1" step="1" max="9007199254740991" required></label>
+          }
+          <label>Quantité <input name="quantity" type="number" min="1" step="1" max="2147483647" required [value]="state.request?.quantite ?? ''"></label>
+        }
+        @case ('accept') {
+          <h2 id="em-dialog-title">Créer la commande urgente ?</h2>
+          <p>Fournisseur #{{ state.proposal.fournisseurUserId }} · {{ state.proposal.quantiteProposee }} unités à {{ state.proposal.prixUnitaire | number:'1.2-4' }} TND l’unité.</p>
+          <p><strong>Total : {{ state.proposal.quantiteProposee * state.proposal.prixUnitaire | number:'1.2-4' }} TND</strong></p>
+        }
+        @case ('send') {
+          <h2 id="em-dialog-title">Envoyer une proposition</h2>
+          <p>URG-{{ state.request.id }} · {{ state.offer.prixUnitaire | number:'1.3-4' }} TND / unité</p>
+          <label>Quantité proposée <input name="quantity" type="number" min="1" step="1" [max]="state.offer.quantiteDisponible" required [value]="state.request.quantite"></label>
+        }
+        @case ('proposal') {
+          <h2 id="em-dialog-title">Modifier la proposition</h2>
+          <label>Quantité proposée <input name="quantity" type="number" min="1" step="1" max="2147483647" required [value]="state.proposal.quantiteProposee"></label>
+          <label>Prix unitaire en TND <input name="price" type="number" min="0.0001" step="0.0001" required [value]="state.proposal.prixUnitaire"></label>
+        }
+        @case ('deleteRequest') {
+          <h2 id="em-dialog-title">Supprimer URG-{{ state.request.id }} ?</h2>
+          <p>La demande et ses propositions seront supprimées.</p>
+        }
+        @case ('deleteProposal') {
+          <h2 id="em-dialog-title">Retirer PROP-{{ state.proposal.id }} ?</h2>
+          <p>La pharmacie ne verra plus cette proposition.</p>
+        }
+      }
+      @if (actionError()) { <p role="alert">{{ actionError() }}</p> }
+      <div class="em-actions">
+        <button type="button" class="em-button" [disabled]="pending()" (click)="dialog.close()">Annuler</button>
+        <button type="submit" class="em-button em-primary" [disabled]="pending()">{{ pending() ? 'En cours…' : state.kind === 'accept' ? 'Créer la commande' : state.kind === 'send' ? 'Envoyer' : state.kind === 'deleteRequest' || state.kind === 'deleteProposal' ? 'Confirmer' : 'Enregistrer' }}</button>
+      </div>
+    </form>
+  }
+</dialog>

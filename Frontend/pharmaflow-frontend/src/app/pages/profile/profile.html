@@ -1,0 +1,65 @@
+<div [class]="'profile-screen profile-' + role">
+  @if (role !== 'admin') {
+    <header class="profile-header">
+      <div class="profile-header-inner">
+        <a class="profile-brand" [routerLink]="workspace.home" aria-label="PharmFlow, retour à l’espace"><span aria-hidden="true">+</span> PharmFlow</a>
+        <div class="workspace-header-actions">
+          @if (role !== 'logistics') {
+            <a class="profile-return" routerLink="/logistique">Espace logistique <span aria-hidden="true">↗</span></a>
+          }
+          <a class="profile-return" [routerLink]="workspace.home"><span aria-hidden="true">←</span> {{ workspace.label }}</a>
+        </div>
+      </div>
+    </header>
+  }
+
+  <main class="profile-main">
+    <section class="profile-hero" aria-labelledby="profile-title">
+      <div>
+        <span class="profile-workspace">{{ workspace.label }}</span>
+        <h1 id="profile-title">Mon profil</h1>
+        <p>Consultez les informations de votre compte.</p>
+      </div>
+      @if (profile()) { <span class="profile-avatar" aria-hidden="true">{{ initials() }}</span> }
+    </section>
+
+    @if (role === 'admin' && adminUsername(); as username) {
+      <section class="profile-card" aria-labelledby="profile-admin-details">
+        <div class="profile-card-head"><h2 id="profile-admin-details">Informations du compte</h2></div>
+        <dl class="profile-fields">
+          <div><dt>Identifiant</dt><dd>{{ username }}</dd></div>
+          <div><dt>Rôle</dt><dd><span class="profile-badge">{{ roleName }}</span></dd></div>
+        </dl>
+      </section>
+      <div class="profile-footer">
+        @if (error()) { <p class="profile-error" role="alert">{{ error() }}</p> }
+        <button type="button" class="profile-button profile-secondary" (click)="logout()">Se déconnecter</button>
+      </div>
+    } @else if (profile(); as user) {
+      <section class="profile-card" aria-labelledby="profile-details">
+        <div class="profile-card-head">
+          <h2 id="profile-details">Informations du compte</h2>
+        </div>
+        <dl class="profile-fields">
+          <div><dt>Nom complet</dt><dd>{{ user.name }}</dd></div>
+          <div><dt>Adresse e-mail</dt><dd>{{ user.email }}</dd></div>
+          <div><dt>Rôle</dt><dd><span class="profile-badge">{{ roleName }}</span></dd></div>
+          @if (user.pharmacyId; as pharmacy) {
+            <div><dt>Pharmacie</dt><dd>{{ pharmacyName(pharmacy) }}</dd></div>
+          }
+        </dl>
+      </section>
+
+      <div class="profile-footer">
+        @if (error()) { <p class="profile-error" role="alert">{{ error() }}</p> }
+        <button type="button" class="profile-button profile-secondary" (click)="logout()">Se déconnecter</button>
+      </div>
+    } @else {
+      <section class="profile-card profile-guest" aria-labelledby="profile-guest-title">
+        <h2 id="profile-guest-title">Connectez-vous pour voir votre profil</h2>
+        <p>Connectez-vous pour retrouver les informations de votre compte.</p>
+        <a class="profile-button profile-primary" [routerLink]="loginPath">Se connecter</a>
+      </section>
+    }
+  </main>
+</div>

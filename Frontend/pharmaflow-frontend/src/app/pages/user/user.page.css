@@ -1,0 +1,55 @@
+.user-directory { container-type: inline-size; }
+.directory-toolbar { align-items: center; padding: 18px 20px; }
+.directory-toolbar p { margin-top: 4px; }
+.directory-tools, .user-actions { display: flex; align-items: center; gap: 6px; }
+.directory-tools .search { flex: 1 1 190px; width: 190px; max-width: none; }
+.directory-tools .search input { height: 36px; }
+.directory-tools .button { min-height: 36px; padding: 6px 10px; font-size: 12px; }
+.user-error, .user-feedback { margin-bottom: 12px; padding: 9px 12px; border-radius: 8px; font-size: 13px; }
+.user-error { background: #fae7ea; color: #8f2840; }
+.user-feedback { background: #e4f2e9; color: #25694c; }
+
+.user-table { table-layout: fixed; white-space: normal; }
+.user-table :is(th, td) { padding: 10px 14px; }
+.user-table th { color: #56434e; }
+.user-table th:first-child, .user-table td:first-child { padding-left: 20px; }
+.user-table th:nth-child(2) { width: 23%; }
+.user-table th:nth-child(3) { width: 96px; }
+.user-table th:last-child { width: 264px; text-align: right; }
+.user-table th:last-child, .user-table td:last-child { padding-right: 20px; }
+.user-table td { color: #433642; }
+.user-person { display: flex; align-items: center; gap: 11px; }
+.user-person > div { min-width: 0; overflow-wrap: anywhere; }
+.user-avatar {
+  display: grid; place-items: center; flex: 0 0 35px; height: 35px;
+  border: 1px solid #efdee7; border-radius: 10px; background: #f8eaf1;
+  color: #78435e; font-size: 12px; font-weight: 750;
+}
+.user-person strong { display: block; color: #30222e; font-size: 13px; }
+.user-person small { display: block; margin-top: 3px; color: #6b5865; font-size: 11px; }
+.user-person .user-pharmacy { color: #6a475d; }
+.user-role { font-weight: 650; }
+.user-table .status { gap: 5px; min-height: 23px; padding: 4px 8px; }
+.user-actions { justify-content: flex-end; }
+.user-table .button { min-height: 32px; padding: 4px 7px; font-size: 11px; }
+.user-status-action { color: #5b4655; background: #f8f2f5; }
+.user-status-action:hover { background: #f0e3eb; }
+.user-delete { color: #96314b; background: transparent; }
+.user-delete:hover { background: #fae7eb; }
+button:disabled { cursor: wait; opacity: .65; }
+
+@container (max-width: 700px) {
+  .user-table, .user-table tbody { display: block; }
+  .user-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .user-table tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px;
+    align-items: center; padding: 12px 16px; border-top: 1px solid #eee6e8;
+  }
+  .user-table tbody td.user-identity, .user-table tbody td.user-row-controls, .user-table tbody td.empty { grid-column: 1 / -1; }
+  .user-table tbody td { display: block; min-width: 0; width: auto; padding: 0; border: 0; }
+  .user-table .user-actions { justify-content: flex-start; flex-wrap: wrap; }
+}
+@container (max-width: 485px) {
+  .directory-toolbar { align-items: stretch; flex-direction: column; padding: 14px 16px; }
+  .directory-tools .search { width: auto; min-width: 0; }
+}

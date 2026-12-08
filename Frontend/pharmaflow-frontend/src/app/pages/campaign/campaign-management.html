@@ -1,0 +1,140 @@
+<div [class.campaign-manage]="!pharmacyMode()" [attr.role]="pharmacyMode() ? null : 'main'">
+  @if (pharmacyMode()) {
+    <section class="ph-view-head" aria-labelledby="campaign-view-title">
+      <div class="ph-view-summary">
+        <span class="ph-view-icon" aria-hidden="true">✿</span>
+        <div>
+          <h1 id="campaign-view-title">Campagnes de ma pharmacie</h1>
+          <p>Publiez des événements et suivez les inscriptions.</p>
+        </div>
+      </div>
+      <div class="campaign-actions">
+        <a class="campaign-link" routerLink="/evenements">Voir la page publique ↗</a>
+        <button class="ph-button ph-primary" type="button" (click)="openEditor(editor, eventForm)"><span aria-hidden="true">+</span> Nouvel événement</button>
+      </div>
+    </section>
+  } @else {
+    <div class="campaign-management-head">
+      <div>
+        <h1>Gestion des campagnes</h1>
+        <p>Publiez des événements et consultez les inscriptions.</p>
+      </div>
+      <div class="campaign-actions">
+        <a class="campaign-link" routerLink="/evenements">Voir la page publique ↗</a>
+        <button class="campaign-button" type="button" (click)="openEditor(editor, eventForm)">Nouvel événement</button>
+      </div>
+    </div>
+    <p class="campaign-demo">Démonstration · Utilisez des informations fictives.</p>
+  }
+  <p class="campaign-feedback" role="status">{{ feedback() }}</p>
+
+  <div class="campaign-manage-grid">
+    @for (event of events(); track event.id) {
+      @let registrations = demo.participants(event.id);
+      <article class="campaign-manage-card">
+        <div class="campaign-card-heading">
+          <span class="campaign-kind">{{ kinds[event.kind] }}</span>
+          <span class="campaign-availability">{{ event.cancelled ? 'Annulé' : demo.isUpcoming(event) ? 'Publié' : 'Terminé' }}</span>
+        </div>
+        <h2>{{ event.title }}</h2>
+        <p>{{ event.organizer }} · {{ date.format(eventDate(event.startsAt)) }}</p>
+        <p>{{ event.location }}</p>
+        <details class="campaign-registrations">
+          <summary>Inscriptions ({{ registrations.length }} / {{ event.capacity }})</summary>
+          @if (registrations.length) {
+            <ul>
+              @for (participant of registrations; track participant.email) {
+                <li>
+                  <strong>{{ participant.name }}</strong><span>{{ participant.email }}</span>
+                  <div class="campaign-actions">
+                    <button type="button" class="campaign-link" (click)="openParticipant(participant, participantDialog)">Modifier l’inscription</button>
+                    <button type="button" class="campaign-link" (click)="openParticipant(participant, participantDialog, true)">Annuler l’inscription</button>
+                  </div>
+                </li>
+              }
+            </ul>
+          } @else {
+            <p>Aucune inscription pour le moment.</p>
+          }
+        </details>
+        @if (demo.isUpcoming(event)) {
+          <div class="campaign-actions">
+            <button class="campaign-link" type="button" (click)="openEditor(editor, eventForm, event)">Modifier</button>
+            <button class="campaign-link" type="button" (click)="cancelling.set(event); cancelDialog.showModal()">Annuler l’événement</button>
+          </div>
+        }
+      </article>
+    } @empty {
+      <p class="campaign-empty">Aucun événement. Créez votre premier événement pour ouvrir les inscriptions.</p>
+    }
+  </div>
+</div>
+
+<dialog #participantDialog class="campaign-dialog" aria-labelledby="participant-editor-title" (close)="participant.set(undefined)">
+  @if (participant(); as draft) {
+    <div class="dialog-head">
+      <h2 id="participant-editor-title">{{ draft.remove ? 'Annuler l’inscription' : 'Modifier l’inscription' }}</h2>
+      <button type="button" class="close" aria-label="Fermer" (click)="participantDialog.close()">×</button>
+    </div>
+    @if (draft.remove) {
+      <p class="campaign-cancel-text">Retirer l’inscription de {{ draft.record.name }} ?</p>
+      <div class="campaign-actions">
+        <button type="button" class="campaign-link" (click)="participantDialog.close()">Revenir</button>
+        <button type="button" class="campaign-button" (click)="cancelParticipant(participantDialog)">Confirmer l’annulation</button>
+      </div>
+    } @else {
+      <form #participantForm (submit)="saveParticipant($event, participantForm, participantDialog)">
+        <label>Nom complet <input name="name" required maxlength="80" [value]="draft.record.name"></label>
+        <label>Adresse e-mail <input name="email" type="email" required maxlength="160" [value]="draft.record.email"></label>
+        @if (participantError()) { <p class="campaign-error" role="alert">{{ participantError() }}</p> }
+        <div class="campaign-actions">
+          <button type="button" class="campaign-link" (click)="participantDialog.close()">Revenir</button>
+          <button type="submit" class="campaign-button">Enregistrer l’inscription</button>
+        </div>
+      </form>
+    }
+  }
+</dialog>
+
+<dialog #editor (close)="editing.set(undefined)" aria-labelledby="event-editor-title" class="campaign-dialog">
+  <div class="dialog-head">
+    <h2 id="event-editor-title">{{ editing() ? 'Modifier l’événement' : 'Nouvel événement' }}</h2>
+    <button class="close" type="button" aria-label="Fermer" (click)="editor.close()">×</button>
+  </div>
+  <form #eventForm (submit)="save($event, eventForm, editor)">
+    <label>Nom de l’événement <input name="title" required maxlength="100" [value]="editing()?.title ?? ''"></label>
+    <label>Type d’événement
+      <select name="kind">
+        @for (kind of kindOptions; track kind[0]) {
+          <option [value]="kind[0]" [selected]="(editing()?.kind ?? 'awareness') === kind[0]">{{ kind[1] }}</option>
+        }
+      </select>
+    </label>
+    @if (!pharmacyMode()) {
+      <label>Pharmacie ou organisation <input name="organizer" required maxlength="100" [value]="editing()?.organizer ?? ''"></label>
+    }
+    <div class="campaign-form-row">
+      <label>Date et heure <input name="startsAt" type="datetime-local" required [value]="editing()?.startsAt ?? ''"></label>
+      <label>Nombre de places <input name="capacity" type="number" min="1" step="1" required [value]="editing()?.capacity ?? ''"></label>
+    </div>
+    <label>Lieu <input name="location" required maxlength="150" [value]="editing()?.location ?? ''"></label>
+    <label>Description <textarea name="description" rows="4" required maxlength="800" [value]="editing()?.description ?? ''"></textarea></label>
+    @if (error()) { <p class="campaign-error" role="alert">{{ error() }}</p> }
+    <div class="campaign-actions">
+      <button class="campaign-link" type="button" (click)="editor.close()">Fermer</button>
+      <button class="campaign-button" type="submit">{{ editing() ? 'Enregistrer' : 'Publier l’événement' }}</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog #cancelDialog aria-labelledby="campaign-cancel-title" class="campaign-dialog">
+  <div class="dialog-head">
+    <div><h2 id="campaign-cancel-title">Annuler l’événement</h2><p>{{ cancelling()?.title }}</p></div>
+    <button class="close" type="button" aria-label="Fermer" (click)="cancelDialog.close()">×</button>
+  </div>
+  <p class="campaign-cancel-text">La page publique fermera les inscriptions pour cet événement.</p>
+  <div class="campaign-actions">
+    <button class="campaign-link" type="button" (click)="cancelDialog.close()">Revenir</button>
+    <button class="campaign-button" type="button" (click)="cancel(cancelDialog)">Confirmer l’annulation</button>
+  </div>
+</dialog>

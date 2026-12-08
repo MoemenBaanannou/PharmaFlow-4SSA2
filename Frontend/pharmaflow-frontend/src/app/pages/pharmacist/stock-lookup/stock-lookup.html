@@ -1,0 +1,108 @@
+<div class="ph-grid">
+  <section class="ph-panel" aria-labelledby="ph-stock-list">
+    <div class="ph-panel-head"><h2 id="ph-stock-list">{{ section.list }}</h2><p>{{ section.guide }}</p></div>
+    <div class="stock-search">
+      <label for="ph-stock-search">Rechercher un médicament</label>
+      <input #searchField type="search" id="ph-stock-search" placeholder="Ex. Amoxicilline" (input)="search.set(searchField.value)">
+    </div>
+    <div class="ph-filters" role="group" aria-label="Filtrer les stocks">
+      @for (option of filters; track option.key) {
+        <button type="button" [attr.aria-pressed]="filter() === option.key" (click)="filter.set(option.key)">{{ option.label }}</button>
+      }
+    </div>
+
+    <ul class="ph-requests">
+      @for (stock of visible(); track stock.medicine) {
+        @let state = statuses[stock.status];
+        <li>
+          <button type="button" class="ph-request" [attr.aria-pressed]="selected()?.medicine === stock.medicine" (click)="select(stock.medicine, details)">
+            <span class="ph-med-icon" aria-hidden="true"><i></i></span>
+            <span class="ph-request-text">
+              <strong>{{ stock.medicine }}</strong><small>{{ stock.quantity }} unités disponibles</small>
+            </span>
+            <span [class]="'ph-status ph-' + state.tone">{{ state.label }}</span>
+            <span class="ph-chevron" aria-hidden="true">›</span>
+          </button>
+        </li>
+      } @empty {
+        <li class="ph-empty">{{ section.empty }}</li>
+      }
+    </ul>
+  </section>
+
+  <section #details class="ph-panel ph-detail" aria-labelledby="stock-item-title" tabindex="-1">
+    @if (selected(); as stock) {
+      <div class="ph-panel-head">
+        <span class="ph-reference">Stock de la pharmacie</span>
+        <h2 id="stock-item-title">{{ stock.medicine }}</h2>
+      </div>
+      <div class="ph-detail-body">
+        <dl class="ph-facts stock-facts">
+          <div><dt>Quantité disponible</dt><dd>{{ stock.quantity }} unités</dd></div>
+          <div><dt>Seuil d’alerte</dt><dd>{{ stock.threshold }} unités</dd></div>
+        </dl>
+
+        <h3>Lots et dates de péremption</h3>
+        @if (stock.lots.length) {
+          <ul class="stock-lots">
+            @for (lot of stock.lots; track lot.code) {
+              <li>
+                <div><strong>{{ lot.code }}</strong><small>{{ lot.quantity }} unités</small></div>
+                <div class="lot-expiry">
+                  <strong>{{ lot.expiry }}</strong>
+                  @if (lot.expired) {
+                    <span class="ph-status ph-red">Périmé</span>
+                  } @else if (lot.expiring) {
+                    <span class="ph-status ph-gold">Expire bientôt</span>
+                  }
+                </div>
+                <div class="lot-actions">
+                  <button type="button" class="ph-button ph-secondary" (click)="openLot(stock.medicine, lotDialog, lot)" [attr.aria-label]="'Modifier le lot ' + lot.code">Modifier</button>
+                  <button type="button" class="ph-button ph-secondary" (click)="openLot(stock.medicine, lotDialog, lot, true)" [attr.aria-label]="'Supprimer le lot ' + lot.code">Supprimer</button>
+                </div>
+              </li>
+            }
+          </ul>
+        } @else {
+          <p class="ph-subtle">Aucun lot enregistré pour ce médicament.</p>
+        }
+
+        <button type="button" class="ph-button ph-secondary" (click)="openLot(stock.medicine, lotDialog)">Ajouter un lot</button>
+        @if (stock.status !== 'available') {
+          <button type="button" class="ph-button ph-primary" (click)="requestMedicine.emit(stock.medicine)">
+            <span aria-hidden="true">+</span> Créer une demande urgente
+          </button>
+        }
+      </div>
+    } @else {
+      <div class="ph-panel-head"><h2 id="stock-item-title">Aucun résultat</h2><p>Essayez un autre médicament ou changez le filtre.</p></div>
+    }
+  </section>
+</div>
+
+<dialog #lotDialog class="ph-modal" aria-labelledby="lot-dialog-title" (close)="lotDraft.set(undefined)">
+  @if (lotDraft(); as draft) {
+    <div class="dialog-head">
+      <div><h2 id="lot-dialog-title">{{ draft.remove ? 'Supprimer le lot' : draft.lot ? 'Modifier le lot' : 'Ajouter un lot' }}</h2><p>{{ draft.medicine }}</p></div>
+      <button class="close" type="button" aria-label="Fermer" (click)="lotDialog.close()">×</button>
+    </div>
+    @if (draft.remove) {
+      <p class="ph-subtle">Retirer {{ draft.lot?.code }} du stock de cette pharmacie ?</p>
+      <div class="dialog-actions">
+        <button type="button" class="ph-button ph-secondary" (click)="lotDialog.close()">Revenir</button>
+        <button type="button" class="ph-button ph-primary" (click)="removeLot(lotDialog)">Confirmer la suppression</button>
+      </div>
+    } @else {
+      <form #lotForm (submit)="saveLot($event, lotForm, lotDialog)">
+        <label>Numéro de lot <input name="code" required maxlength="30" [value]="draft.lot?.code ?? ''"></label>
+        <label>Quantité <input name="quantity" type="number" min="0" step="1" required [value]="draft.lot?.quantity ?? ''"></label>
+        <label>Date de péremption <input name="expiry" type="date" required [value]="draft.lot?.expiresOn ?? ''"></label>
+        @if (lotError()) { <p role="alert">{{ lotError() }}</p> }
+        <div class="dialog-actions">
+          <button type="button" class="ph-button ph-secondary" (click)="lotDialog.close()">Annuler</button>
+          <button type="submit" class="ph-button ph-primary">Enregistrer le lot</button>
+        </div>
+      </form>
+    }
+  }
+</dialog>

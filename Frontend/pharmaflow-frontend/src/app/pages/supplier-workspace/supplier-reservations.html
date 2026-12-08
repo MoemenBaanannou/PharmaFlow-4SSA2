@@ -1,0 +1,46 @@
+<p class="sp-feedback" role="status" [class.sp-feedback-visible]="feedback()">{{ feedback() }}</p>
+<div class="ph-grid">
+  <section class="ph-panel" aria-labelledby="reservation-list-title">
+    <div class="ph-panel-head"><h2 id="reservation-list-title">Demandes de réservation</h2><p>Sélectionnez une réservation pour consulter le stock bloqué et les conditions proposées.</p></div>
+    <ul class="ph-requests">
+      @for (reservation of reservations(); track reservation.id) {
+        @let state = statuses[reservation.status];
+        <li>
+          <button type="button" class="ph-request" [attr.aria-pressed]="selected()?.id === reservation.id" (click)="select(reservation.id, detail)">
+            <span class="ph-med-icon" aria-hidden="true"><i></i></span>
+            <span class="ph-request-text"><strong>{{ reservation.medicine }}</strong><small>RSV-{{ reservation.id }} · {{ pharmacyName(reservation.pharmacyId) }} · {{ reservation.offer.quantity }} unités</small></span>
+            <span [class]="'ph-status ph-' + state.tone">{{ state.label }}</span>
+            <span class="ph-chevron" aria-hidden="true">›</span>
+          </button>
+        </li>
+      } @empty {
+        <li class="ph-empty">Aucune réservation reçue pour le moment.</li>
+      }
+    </ul>
+  </section>
+
+  <section #detail class="ph-panel ph-detail" aria-labelledby="reservation-title" tabindex="-1">
+    @if (selected(); as reservation) {
+      <div class="ph-panel-head"><span class="ph-reference">RSV-{{ reservation.id }} @if (reservation.orderId) { · CMD-{{ reservation.orderId }} } @else if (reservation.status === 'pending') { · URG-{{ reservation.requestId }} }</span><h2 id="reservation-title">{{ pharmacyName(reservation.pharmacyId) }}</h2></div>
+      <div class="ph-detail-body">
+        <dl class="ph-facts">
+          <div><dt>Médicament</dt><dd>{{ reservation.medicine }}</dd></div>
+          <div><dt>Offre</dt><dd>OFF-{{ reservation.catalogOfferId }}</dd></div>
+          <div><dt>Quantité demandée</dt><dd>{{ reservation.offer.quantity }} unités</dd></div>
+          <div><dt>Prix unitaire</dt><dd>{{ price(reservation.offer.unitPrice) }}</dd></div>
+          <div><dt>Date</dt><dd>{{ reservation.date }}</dd></div>
+          <div><dt>Statut</dt><dd>{{ statuses[reservation.status].label }}</dd></div>
+          @if (reservation.orderId) { <div><dt>Commande</dt><dd>CMD-{{ reservation.orderId }}</dd></div> }
+        </dl>
+        <div class="sp-actions">
+          @if (reservation.status === 'pending') {
+            <button type="button" class="ph-button ph-primary" (click)="resolve(reservation, 'confirmed')">Confirmer la réservation</button>
+            <button type="button" class="ph-button ph-secondary" (click)="resolve(reservation, 'cancelled')">Annuler la réservation</button>
+          } @else if (reservation.orderId) {
+            <button type="button" class="ph-button ph-secondary" (click)="openOrder.emit(reservation.requestId)">Voir la commande</button>
+          }
+        </div>
+      </div>
+    } @else { <div class="ph-panel-head"><h2 id="reservation-title">Aucune réservation sélectionnée</h2></div> }
+  </section>
+</div>

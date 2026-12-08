@@ -1,0 +1,80 @@
+<div class="campaign-public">
+  <header class="campaign-bar">
+    <a class="campaign-brand" routerLink="/" aria-label="PharmFlow, accueil"><span aria-hidden="true">+</span> PharmFlow</a>
+    <a class="campaign-link" routerLink="/"><span aria-hidden="true">←</span> Accueil</a>
+  </header>
+
+  <main class="campaign-public-main">
+    @if (detail) {
+      <a class="campaign-back" routerLink="/evenements">← Tous les événements</a>
+      @if (event(); as item) {
+        <div class="campaign-detail-grid">
+          <article class="campaign-event-detail">
+            <span class="campaign-kind">{{ kinds[item.kind] }}</span>
+            <h1>{{ item.title }}</h1>
+            <p class="campaign-organizer">Organisé par {{ item.organizer }}</p>
+            <dl class="campaign-facts">
+              <div><dt>Date</dt><dd><time [attr.datetime]="item.startsAt">{{ date.format(eventDate(item.startsAt)) }}</time></dd></div>
+              <div><dt>Lieu</dt><dd>{{ item.location }}</dd></div>
+            </dl>
+            <h2>À propos de l’événement</h2>
+            <p class="campaign-description">{{ item.description }}</p>
+          </article>
+          <aside class="campaign-registration" aria-labelledby="registration-title">
+            <h2 id="registration-title">Inscription</h2>
+            @if (confirmation()) {
+              <p class="campaign-confirmation" role="status">Inscription confirmée.</p>
+            } @else if (item.cancelled) {
+              <p>Cet événement a été annulé.</p>
+            } @else if (!demo.isUpcoming(item)) {
+              <p>Cet événement est terminé.</p>
+            } @else if (demo.remaining(item) === 0) {
+              <p>Toutes les places ont été prises.</p>
+            } @else {
+              <p>{{ demo.remaining(item) }} {{ demo.remaining(item) === 1 ? 'place disponible' : 'places disponibles' }}</p>
+              <form #registrationForm (submit)="register($event, registrationForm, item.id)">
+                <label>Nom complet <input name="name" autocomplete="name" required maxlength="80"></label>
+                <label>Adresse e-mail <input name="email" type="email" autocomplete="email" required maxlength="160"></label>
+                <p class="campaign-demo">Démonstration · Utilisez des informations fictives.</p>
+                @if (error()) { <p class="campaign-error" role="alert">{{ error() }}</p> }
+                <button class="campaign-button" type="submit">Confirmer mon inscription</button>
+              </form>
+            }
+          </aside>
+        </div>
+      } @else {
+        <h1>Événement introuvable</h1>
+        <p class="campaign-empty">Consultez la liste des événements à venir.</p>
+      }
+    } @else {
+      <section class="campaign-intro">
+        <h1>Campagnes et événements</h1>
+        <p>Découvrez les ateliers, dépistages et rencontres proposés par les pharmacies et les associations près de chez vous.</p>
+      </section>
+      <section aria-labelledby="campaign-upcoming-title">
+        <h2 class="campaign-section-title" id="campaign-upcoming-title">Événements à venir</h2>
+        <div class="campaign-events">
+          @for (item of upcoming(); track item.id) {
+            <article class="campaign-event">
+              <div class="campaign-card-heading">
+                <time class="campaign-date-tile" [attr.datetime]="item.startsAt">
+                  <strong>{{ day.format(eventDate(item.startsAt)) }}</strong><span>{{ month.format(eventDate(item.startsAt)) }}</span>
+                </time>
+                <span class="campaign-kind">{{ kinds[item.kind] }}</span>
+              </div>
+              <h3><a [routerLink]="['/evenements', item.id]">{{ item.title }}</a></h3>
+              <p>{{ item.location }}</p>
+              <p class="campaign-organizer">{{ item.organizer }}</p>
+              <div class="campaign-event-footer">
+                <span class="campaign-availability">{{ demo.remaining(item) === 0 ? 'Complet' : demo.remaining(item) + (demo.remaining(item) === 1 ? ' place' : ' places') }}</span>
+                <a class="campaign-back" [routerLink]="['/evenements', item.id]" [attr.aria-label]="'Voir l’événement · ' + item.title">Voir l’événement →</a>
+              </div>
+            </article>
+          } @empty {
+            <p class="campaign-empty">Aucun événement à venir.</p>
+          }
+        </div>
+      </section>
+    }
+  </main>
+</div>

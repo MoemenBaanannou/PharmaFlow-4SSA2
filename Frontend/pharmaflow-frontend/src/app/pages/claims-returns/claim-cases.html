@@ -1,0 +1,79 @@
+<div [class.admin-review]="review()" class="claim-layout">
+  <section class="claim-panel" aria-labelledby="claim-list-title">
+    <header>
+      <h2 id="claim-list-title">{{ review() ? 'Réclamations de l’espace pharmacien' : 'Mes réclamations' }}</h2>
+      <p>{{ review() ? 'Faites progresser le traitement des dossiers signalés depuis une livraison.' : 'Sélectionnez un dossier pour suivre son traitement.' }}</p>
+    </header>
+
+    <ul class="claim-list">
+      @for (claim of claims(); track claim.id) {
+        @let status = stages[index(claim)];
+        <li>
+          <button type="button" class="claim-row" [attr.aria-pressed]="selected()?.id === claim.id" (click)="select(claim.id, detail)">
+            <span class="claim-icon" aria-hidden="true">⚑</span>
+            <span class="claim-summary"><strong>{{ claim.reason }}</strong><small>REC-{{ claim.id }} · CMD-{{ claim.orderId }} · {{ claim.date }}</small></span>
+            <span [class]="'claim-status claim-' + status.tone">{{ status.label }}</span>
+            <span aria-hidden="true">›</span>
+          </button>
+        </li>
+      } @empty {
+        <li class="claim-empty">{{ review() ? 'Aucune réclamation reçue pour le moment.' : 'Aucune réclamation envoyée. Vous pouvez signaler un problème depuis une livraison réceptionnée.' }}</li>
+      }
+    </ul>
+  </section>
+
+  <section #detail class="claim-panel claim-detail" aria-labelledby="claim-detail-title" tabindex="-1">
+    @if (selected(); as claim) {
+      <header><span class="claim-reference">REC-{{ claim.id }} · CMD-{{ claim.orderId }}</span><h2 id="claim-detail-title">{{ claim.reason }}</h2></header>
+      <div class="claim-body">
+        <dl>@if (review()) { <div><dt>Pharmacie</dt><dd>{{ pharmacyName(claim.pharmacyId) }}</dd></div> }<div><dt>Signalée le</dt><dd>{{ claim.date }}</dd></div></dl>
+        <h3>Articles concernés</h3>
+        <div class="flow-table-wrap">
+          <table class="flow-table">
+            <thead><tr><th scope="col">Médicament</th><th scope="col">Quantité</th></tr></thead>
+            <tbody>
+              @for (line of claim.lines; track $index) {
+                <tr><td>{{ line.medicine }}</td><td>{{ line.quantity }}</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        <h3>Problème signalé</h3>
+        <p class="claim-description">{{ claim.details }}</p>
+        <h3>Suivi du traitement</h3>
+        <ol class="claim-steps">
+          @let current = index(claim);
+          @for (stage of stages; track stage.key; let i = $index) {
+            <li [class.claim-step-done]="i <= current" [attr.aria-current]="i === current ? 'step' : null">
+              <span aria-hidden="true">{{ i < current || current === 2 ? '✓' : i + 1 }}</span> {{ stage.label }}
+            </li>
+          }
+        </ol>
+        @if (claim.decision; as decision) {
+          <h3>Décision</h3>
+          <p class="claim-description"><strong>{{ decisions[decision.kind] }}</strong> · {{ decision.note }}</p>
+          @if (claim.returnStage; as stage) {
+            <h3>Suivi du retour</h3>
+            <p class="claim-description">RET-{{ claim.id }} · {{ returnStages[stage] }}</p>
+          }
+        } @else if (review() && claim.status === 'submitted') {
+          <button type="button" class="button primary claim-action" (click)="startReview(claim)">Commencer le traitement</button>
+        } @else if (review() && claim.status === 'reviewing') {
+          <form #decisionForm class="claim-action" (submit)="decide($event, decisionForm, claim)">
+            <label>Décision
+              <select name="decision" required>
+                <option value="">Choisir une décision</option>
+                @for (option of decisionOptions; track option[0]) { <option [value]="option[0]">{{ option[1] }}</option> }
+              </select>
+            </label>
+            <label>Motif de la décision <textarea name="note" required maxlength="400" rows="3"></textarea></label>
+            @if (decisionError()) { <p role="alert">{{ decisionError() }}</p> }
+            <button type="submit" class="button primary">Enregistrer la décision</button>
+          </form>
+        }
+      </div>
+    } @else {
+      <header><h2 id="claim-detail-title">Aucun dossier sélectionné</h2></header>
+    }
+  </section>
+</div>

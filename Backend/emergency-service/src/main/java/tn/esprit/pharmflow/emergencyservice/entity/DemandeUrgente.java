@@ -41,6 +41,13 @@ public class DemandeUrgente {
     @Column(nullable = false, updatable = false)
     private Instant dateCreation;
 
+    @Column(unique = true)
+    private Long commandeId;
+
+    private Long propositionRetenueId;
+
+    private Long offreRetenueId;
+
     @OneToMany(mappedBy = "demandeUrgente", cascade = CascadeType.REMOVE)
     private List<PropositionFournisseur> propositions = new ArrayList<>();
 
@@ -53,6 +60,20 @@ public class DemandeUrgente {
         this.quantite = quantite;
         this.statut = StatutDemandeUrgente.OUVERTE;
         this.dateCreation = Instant.now();
+    }
+
+    public void selectProposal(Long proposalId, Long offerId) {
+        this.propositionRetenueId = proposalId;
+        this.offreRetenueId = offerId;
+    }
+
+    public void linkOrder(Long commandeId) {
+        this.commandeId = commandeId;
+    }
+
+    public void satisfy(Long commandeId) {
+        this.commandeId = commandeId;
+        this.statut = StatutDemandeUrgente.SATISFAITE;
     }
 
     public void updateDetails(Long medicamentId, Integer quantite) {
